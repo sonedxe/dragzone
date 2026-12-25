@@ -258,6 +258,7 @@ func runCmd(args []string) int {
 		var cmd struct {
 			Cmd        string   `json:"cmd"`
 			To         string   `json:"to"`
+			Addr       string   `json:"addr"`
 			Paths      []string `json:"paths"`
 			TransferID string   `json:"transfer_id"`
 			Peer       string   `json:"peer"`
@@ -293,6 +294,13 @@ func runCmd(args []string) int {
 				continue
 			}
 			out.emitEvent("cancelled", map[string]any{"transfer_id": cmd.TransferID})
+		case "connect":
+			peer, err := node.ConnectByAddress(cmd.Addr)
+			if err != nil {
+				out.emitEvent("error", map[string]any{"message": err.Error(), "cmd": "connect"})
+				continue
+			}
+			out.emitEvent("connected", map[string]any{"peer": peer})
 		case "peers":
 			out.emitEvent("peers", map[string]any{"peers": node.Peers()})
 		case "pair":

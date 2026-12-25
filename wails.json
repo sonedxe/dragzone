@@ -1,0 +1,18 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "DragZone",
+  "outputfilename": "DragZone",
+  "frontend:install": "",
+  "frontend:build": "",
+  "frontend:dev:watcher": "",
+  "frontend:dev:serverUrl": "",
+  "author": {
+    "name": "DragZone"
+  },
+  "info": {
+    "productName": "DragZone",
+    "productVersion": "0.1.0",
+    "comments": "Private, direct file transfer over your local network",
+    "copyright": "DragZone"
+  }
+}
