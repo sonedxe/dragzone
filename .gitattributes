@@ -1,0 +1,21 @@
+# Normalize text files to LF in the repository.
+* text=auto eol=lf
+*.go text eol=lf
+*.js text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.plist text eol=lf
+
+# Binary assets must never be line-ending converted or diffed as text.
+*.png binary
+*.ico binary
+*.icns binary
+*.zip binary
+*.exe binary
+*.app/** binary
+*.syso binary

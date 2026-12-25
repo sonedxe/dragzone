@@ -1,5 +1,10 @@
 # DragZone
 
+[![CI](https://github.com/sonedxe/dragzone/actions/workflows/ci.yml/badge.svg)](https://github.com/sonedxe/dragzone/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/sonedxe/dragzone?sort=semver)](https://github.com/sonedxe/dragzone/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows-6b9aff)](#installing-and-running)
+
 **Private, direct file transfer between your own computers on the same network.**
 
 Open DragZone on two computers, drop a file, accept it on the other side, and get an intact,
@@ -8,6 +13,10 @@ go straight from one device to the other over your local network, encrypted with
 
 Built for **macOS ⇄ Windows** on the same LAN, with a platform-neutral Go engine and a documented
 wire protocol (`DZP/1`) designed to be reused by future mobile clients.
+
+> **Download ready-to-run builds:** see [`release/`](release/) in this repository or the
+> [latest GitHub release](https://github.com/sonedxe/dragzone/releases/latest) (attached zips +
+> `SHA256SUMS.txt`). Release notes: [CHANGELOG.md](CHANGELOG.md).
 
 | Dark | Light |
 | --- | --- |
@@ -89,7 +98,7 @@ See [docs/testing.md](docs/testing.md) for exactly what was verified and what wa
 
 ### macOS (built and verified here: Apple Silicon, macOS 26.5)
 
-Release artifact: `release/DragZone-0.1.0-macos-arm64.zip`
+Release artifact: `release/DragZone-0.1.0-macos-arm64.zip` (or the asset on the GitHub release page)
 
 1. Unzip, move **DragZone.app** to `/Applications` (or anywhere you like).
 2. First launch: because the app is ad-hoc signed (not notarized with an Apple Developer ID),
@@ -253,10 +262,13 @@ main.go, app.go, wails.json   Desktop shell (Wails) + bound methods + QA-only co
 frontend/dist/                Static UI: index.html, styles.css, app.js (no build step)
 internal/                     Engine packages (engine, proto, discovery, identity, fsutil, config, version)
 cmd/dragzone-cli/             Headless node (JSON lines on stdin/stdout)
-scripts/                      e2e_cli.py, e2e_gui.py, bench_cli.py, build_*.sh, package.sh
+scripts/                      e2e_cli.py, e2e_gui.py, bench_cli.py, build_macos.sh,
+                              build_windows.sh, package.sh
+.github/workflows/ci.yml      CI: vet, race tests (-short), CLI builds
 build/                        App icon, macOS Info.plist, Windows resources
 docs/                         architecture, protocol, security, testing, benchmarks, screenshots
-release/                      Built artifacts + SHA256SUMS
+release/                      Built artifacts + SHA256SUMS (also attached to the GitHub release)
+CHANGELOG.md, SECURITY.md     Release notes and vulnerability-disclosure policy
 STATUS.md                     Engineering status / resume point
 ```
 

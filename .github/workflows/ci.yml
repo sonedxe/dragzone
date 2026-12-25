@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-macos:
+    name: Vet, test (race) and build CLI (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: go vet
+        run: go vet ./...
+      - name: Tests (short, race)
+        run: go test -short -race ./...
+      - name: Build headless CLI
+        run: go build -trimpath -o build/bin/dragzone-cli ./cmd/dragzone-cli
+
+  cross-compile:
+    name: Cross-compile CLI (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Windows CLI
+        run: GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o build/bin/dragzone-cli.exe ./cmd/dragzone-cli
+      - name: macOS CLI (arm64)
+        run: GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o build/bin/dragzone-cli ./cmd/dragzone-cli
+      - name: Linux CLI
+        run: GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o build/bin/dragzone-cli-linux ./cmd/dragzone-cli
