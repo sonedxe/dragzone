@@ -266,6 +266,14 @@ func (sc *serverConn) handleOfferLocked(ctrl *proto.Control) bool {
 	if isTrusted {
 		peerName = trusted.Name
 	}
+	// Policy: auto-accept only from explicitly trusted devices when enabled.
+	autoAccept := n.store.Config().AutoAcceptTrusted && isTrusted
+	initialState := StateIncoming
+	if autoAccept {
+		// Do not surface a transient "incoming" prompt state for auto-accepted
+		// transfers; the record starts directly in the transferring state.
+		initialState = StateTransferring
+	}
 	n.addTransfer(Transfer{
 		ID:          ctrl.TransferID,
 		Direction:   "receive",
@@ -274,18 +282,17 @@ func (sc *serverConn) handleOfferLocked(ctrl *proto.Control) bool {
 		PeerTrusted: isTrusted,
 		FileName:    ctrl.FileName,
 		Size:        ctrl.Size,
-		State:       StateIncoming,
+		State:       initialState,
 		SHA256:      ctrl.SHA256,
 		Attempt:     1,
 	}, "", nil)
 
-	// Policy: auto-accept only from explicitly trusted devices when enabled.
-	if n.store.Config().AutoAcceptTrusted && isTrusted {
+	if autoAccept {
 		if err := sc.acceptLocked(rec, ctrl, plan); err != nil {
 			if errors.Is(err, errAcceptSendFailed) {
 				n.setInboundState(rec, "interrupted")
 				n.updateTransfer(rec.ID, true, func(t *Transfer) {
-					if t.State == StateIncoming {
+					if !IsTerminalState(t.State) {
 						t.State = StateInterrupted
 						t.Detail = "Connection interrupted — waiting for the sender to resume…"
 						t.ErrorCode = "interrupted"
@@ -510,7 +517,7 @@ func (sc *serverConn) failActiveLocked(reason, code, detail string, keepPartial 
 		t.Detail = detail
 		t.Resumable = keepPartial
 	})
-	_ = sc.c.Close()
+	sc.c.GracefulClose(1500 * time.Millisecond)
 }
 
 // handleData processes one file-data frame. It returns false when the
@@ -615,7 +622,7 @@ func (sc *serverConn) handleEndLocked(ctrl *proto.Control) bool {
 		t.ErrorCode = ""
 		t.Resumable = false
 	})
-	_ = sc.c.Close()
+	sc.c.GracefulClose(1500 * time.Millisecond)
 	return false
 }
 
@@ -648,7 +655,7 @@ func (sc *serverConn) cancelActiveLocked(id, reason string) bool {
 		t.Detail = detail
 		t.Resumable = false
 	})
-	_ = sc.c.Close()
+	sc.c.GracefulClose(1500 * time.Millisecond)
 	return true
 }
 
@@ -740,7 +747,7 @@ func (sc *serverConn) userCancel(id string) error {
 	n.unbindInboundConn(id)
 	n.setInboundState(as.rec, "cancelled")
 	n.markTerminal(id, StateCancelled, "cancelled", "Cancelled", false)
-	_ = sc.c.Close()
+	sc.c.GracefulClose(1500 * time.Millisecond)
 	return nil
 }
 

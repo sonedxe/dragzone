@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"time"
 
@@ -46,6 +47,18 @@ type Conn struct {
 
 // Close closes the connection.
 func (c *Conn) Close() error { return c.tlsConn.Close() }
+
+// GracefulClose sends a TLS close_notify on the write side, then briefly
+// drains inbound bytes before closing. Closing a socket that still has unread
+// inbound data makes TCP emit RST, which can discard the final control frame
+// we just sent (for example a cancel or complete message). Draining avoids
+// that race so the peer reliably observes the last frame before EOF.
+func (c *Conn) GracefulClose(linger time.Duration) {
+	_ = c.tlsConn.CloseWrite()
+	_ = c.tlsConn.SetReadDeadline(time.Now().Add(linger))
+	_, _ = io.Copy(io.Discard, c.tlsConn)
+	_ = c.tlsConn.Close()
+}
 
 // SetReadDeadline sets the read deadline on the underlying TLS connection.
 func (c *Conn) SetReadDeadline(t time.Time) error { return c.tlsConn.SetReadDeadline(t) }

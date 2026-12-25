@@ -164,6 +164,9 @@ type Control struct {
 	// ping / pong
 	Nonce string `json:"nonce,omitempty"`
 
+	// pair_begin carries the initiator's session ID so both sides share it.
+	SessionID string `json:"session_id,omitempty"`
+
 	// pair_result
 	Approved bool `json:"approved,omitempty"`
 }
@@ -213,6 +216,11 @@ func IsValidSHA256(s string) bool {
 
 // IsValidDeviceID reports whether s is a 32-char lowercase hex device ID.
 func IsValidDeviceID(s string) bool {
+	return isLowerHex(s, 32)
+}
+
+// IsValidSessionID reports whether s is a 32-char lowercase hex pairing session ID.
+func IsValidSessionID(s string) bool {
 	return isLowerHex(s, 32)
 }
 
@@ -367,7 +375,9 @@ func (c *Control) Validate() error {
 			return c.errf("bad nonce")
 		}
 	case TypePairBegin:
-		// no fields
+		if !IsValidSessionID(c.SessionID) {
+			return c.errf("bad session_id")
+		}
 	case TypePairOK:
 		if !validPairCode(c.Code) {
 			return c.errf("bad pairing code")

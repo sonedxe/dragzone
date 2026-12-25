@@ -122,7 +122,9 @@ func (n *Node) StartPairing(peerID string) (string, error) {
 	n.pairsMu.Unlock()
 	n.trackConn(conn.tlsConn)
 
-	if err := sendControl(conn, proto.NewControl(proto.TypePairBegin)); err != nil {
+	begin := proto.NewControl(proto.TypePairBegin)
+	begin.SessionID = sid
+	if err := sendControl(conn, begin); err != nil {
 		sess.failLocal("error", "Connection lost while starting pairing")
 		return "", errors.New("connection lost while starting pairing")
 	}
@@ -183,9 +185,15 @@ func (sc *serverConn) handlePairLocked(ctrl *proto.Control) bool {
 			sendErrorFrame(sc.c, proto.ErrCodeInternal, "cannot derive pairing code")
 			return false
 		}
-		sid, err := newSessionID()
-		if err != nil {
-			sendErrorFrame(sc.c, proto.ErrCodeInternal, "cannot create session")
+		sid := ctrl.SessionID
+		n.pairsMu.Lock()
+		_, exists := n.pairs[sid]
+		n.pairsMu.Unlock()
+		if exists {
+			rej := proto.NewControl(proto.TypePairResult)
+			rej.Approved = false
+			rej.Reason = "error"
+			_ = sendControl(sc.c, rej)
 			return false
 		}
 		sess := &pairSession{
@@ -280,7 +288,9 @@ func (n *Node) RespondPair(sessionID string, approve bool) error {
 	s.mu.Unlock()
 
 	if !approve {
-		_ = sendControl(s.conn, proto.NewControl(proto.TypePairCancel))
+		cancel := proto.NewControl(proto.TypePairCancel)
+		cancel.Reason = "declined"
+		_ = sendControl(s.conn, cancel)
 		s.failLocal("declined", "Pairing was declined")
 		return nil
 	}

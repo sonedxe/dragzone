@@ -85,17 +85,14 @@ func (n *Node) RefreshPeers() []Peer {
 	if n.disc != nil {
 		n.disc.ProbeNow()
 	}
-	now := time.Now()
 	n.pmu.Lock()
 	for _, ps := range n.peers {
-		if ps.inboundOnly {
+		if ps.inboundOnly || ps.probing {
 			continue
 		}
-		// Force a fresh probe unless one just completed.
-		if now.Sub(ps.lastProbeOK) > time.Second && !ps.probing {
-			ps.lastProbeAttempt = time.Time{}
-			ps.failCount = 0
-		}
+		// Force a fresh probe immediately.
+		ps.lastProbeAttempt = time.Time{}
+		ps.failCount = 0
 	}
 	n.pmu.Unlock()
 	n.wakeMaintenance()
@@ -127,6 +124,13 @@ func parseManualAddress(raw string, defaultPort int) (string, error) {
 	}
 	if host == "" {
 		return "", errors.New("that address is missing a host")
+	}
+	for _, r := range host {
+		ok := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') ||
+			r == '.' || r == '-' || r == '_' || r == ':' || r == '%'
+		if !ok {
+			return "", errors.New("that doesn't look like a local address — enter an IP address or hostname like 192.168.1.23")
+		}
 	}
 	port, err := strconv.Atoi(portStr)
 	if err != nil || port < 1 || port > 65535 {

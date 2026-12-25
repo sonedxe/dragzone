@@ -33,9 +33,11 @@ type harness struct {
 	prompts     map[string]PairPrompt
 	pairResults []PairResult
 	trusted     []config.TrustedPeer
-	cfg         config.Config
-	status      Status
-	eventCount  int
+	cfg          config.Config
+	status       Status
+	eventCount   int
+	offerEvents  int
+	opts         harnessOpts
 }
 
 func freeTCPPort(t *testing.T) int {
@@ -66,6 +68,7 @@ type harnessOpts struct {
 	discoveryID int
 	fixedPort   int
 	listenHost  string
+	listenAll   bool
 	edit        func(*config.Config)
 }
 
@@ -101,9 +104,10 @@ func newHarness(t *testing.T, name string, opts harnessOpts) *harness {
 		offers:    map[string]OfferView{},
 		prompts:   map[string]PairPrompt{},
 		cfg:       st.Config(),
+		opts:      opts,
 	}
 	listenHost := opts.listenHost
-	if listenHost == "" {
+	if listenHost == "" && !opts.listenAll {
 		listenHost = "127.0.0.1"
 	}
 	node, err := New(Options{
@@ -120,6 +124,46 @@ func newHarness(t *testing.T, name string, opts harnessOpts) *harness {
 	}
 	h.node = node
 	h.status = node.Status()
+	t.Cleanup(func() { node.Close() })
+	return h
+}
+
+// restartHarness stops a node and starts a fresh one with the same identity,
+// config directory, download folder, and TCP port (simulating an app restart).
+func restartHarness(t *testing.T, old *harness, opts harnessOpts) *harness {
+	t.Helper()
+	old.node.Close()
+	h := &harness{
+		t:         t,
+		cfgDir:    old.cfgDir,
+		dl:        old.dl,
+		peers:     map[string]Peer{},
+		transfers: map[string]Transfer{},
+		history:   map[string][]string{},
+		offers:    map[string]OfferView{},
+		prompts:   map[string]PairPrompt{},
+		cfg:       old.cfg,
+		opts:      opts,
+	}
+	listenHost := opts.listenHost
+	if listenHost == "" && !opts.listenAll {
+		listenHost = "127.0.0.1"
+	}
+	node, err := New(Options{
+		ConfigDir:     h.cfgDir,
+		AppVersion:    "test",
+		ListenHost:    listenHost,
+		DiscoveryPort: opts.discoveryID,
+		NoMDNS:        !opts.mdns,
+		NoUDP:         !opts.udp,
+		OnEvent:       h.onEvent,
+	})
+	if err != nil {
+		t.Fatalf("restart New: %v", err)
+	}
+	h.node = node
+	h.status = node.Status()
+	h.cfg = node.Store().Config()
 	t.Cleanup(func() { node.Close() })
 	return h
 }
@@ -145,6 +189,7 @@ func (h *harness) onEvent(ev Event) {
 	case EventOffer:
 		o := ev.Data.(OfferView)
 		h.offers[o.TransferID] = o
+		h.offerEvents++
 	case EventOfferClose:
 		c := ev.Data.(OfferClosed)
 		delete(h.offers, c.TransferID)
@@ -316,6 +361,15 @@ func (h *harness) waitPairResults(n int, timeout time.Duration) []PairResult {
 		return len(h.results()) >= n
 	})
 	return h.results()
+}
+
+func mustLoadStore(t *testing.T, dir string) *config.Store {
+	t.Helper()
+	st, err := config.Load(dir)
+	if err != nil {
+		t.Fatalf("config.Load(%s): %v", dir, err)
+	}
+	return st
 }
 
 func short(id string) string {

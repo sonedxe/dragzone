@@ -315,3 +315,18 @@ func TestEncodeControlSetsVersion(t *testing.T) {
 		t.Fatalf("version not set: %s", b)
 	}
 }
+
+func TestPairBeginRequiresSessionID(t *testing.T) {
+	c := NewControl(TypePairBegin)
+	if err := c.Validate(); err == nil {
+		t.Fatal("pair_begin without session_id accepted")
+	}
+	c.SessionID = strings.Repeat("ab", 16)
+	if err := c.Validate(); err != nil {
+		t.Fatalf("valid pair_begin rejected: %v", err)
+	}
+	c.SessionID = "XYZ"
+	if err := c.Validate(); err == nil {
+		t.Fatal("pair_begin with malformed session_id accepted")
+	}
+}

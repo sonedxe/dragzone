@@ -68,6 +68,9 @@ func rawReadType(t *testing.T, conn *Conn, timeout time.Duration, wanted ...stri
 		if err != nil {
 			t.Fatalf("waiting for control %v: %v", wanted, err)
 		}
+		if want[ctrl.T] {
+			return ctrl
+		}
 		switch ctrl.T {
 		case proto.TypeAck:
 			continue
@@ -75,10 +78,7 @@ func rawReadType(t *testing.T, conn *Conn, timeout time.Duration, wanted ...stri
 			replyPong(conn, ctrl.Nonce)
 			continue
 		}
-		if !want[ctrl.T] {
-			t.Fatalf("unexpected control %q (wanted %v): %+v", ctrl.T, wanted, ctrl)
-		}
-		return ctrl
+		t.Fatalf("unexpected control %q (wanted %v): %+v", ctrl.T, wanted, ctrl)
 	}
 }
 
@@ -105,6 +105,21 @@ func rawSendData(t *testing.T, conn *Conn, id string, offset int64, data []byte)
 func shaHex(b []byte) string {
 	s := sha256.Sum256(b)
 	return hex.EncodeToString(s[:])
+}
+
+// rawSendChunks sends data as consecutive maximum-size data frames starting
+// at offset.
+func rawSendChunks(t *testing.T, conn *Conn, id string, offset int64, data []byte) {
+	t.Helper()
+	for len(data) > 0 {
+		n := len(data)
+		if n > proto.ChunkSize {
+			n = proto.ChunkSize
+		}
+		rawSendData(t, conn, id, offset, data[:n])
+		offset += int64(n)
+		data = data[n:]
+	}
 }
 
 func rawOffer(t *testing.T, conn *Conn, id, name string, payload []byte) {
@@ -160,8 +175,15 @@ func TestRawOfferWithTraversalNameIsRejected(t *testing.T) {
 	}
 	// Receiver remains healthy for well-behaved peers.
 	good := rawDial(t, a, b)
-	rawOffer(t, good, mustID(t), "ok.txt", []byte("x"))
-	rawReadType(t, good, 2*time.Second, proto.TypeError) // wait: a fresh offer is valid, so no error; see helper below
+	goodID := mustID(t)
+	rawOffer(t, good, goodID, "ok.txt", []byte("x"))
+	b.waitOffer(goodID, 2*time.Second)
+	if err := b.node.RespondOffer(goodID, false); err != nil {
+		t.Fatalf("decline valid offer: %v", err)
+	}
+	if rej := rawReadType(t, good, 2*time.Second, proto.TypeReject); rej.Reason != proto.RejectDeclined {
+		t.Fatalf("valid offer reject = %q", rej.Reason)
+	}
 }
 
 func mustID(t *testing.T) string {
@@ -273,8 +295,8 @@ func TestRawProtocolViolations(t *testing.T) {
 		empty := []byte{}
 		rawOffer(t, conn, id, "empty-raw.txt", empty)
 		offer := b.waitOffer(id, 2*time.Second)
-		if offer.Size != 0 || offer.SHA256 != "" {
-			// OfferView has no SHA field; just ensure size is 0.
+		if offer.Size != 0 || offer.FileName != "empty-raw.txt" {
+			t.Fatalf("unexpected offer for empty file: %+v", offer)
 		}
 		if err := b.node.RespondOffer(id, true); err != nil {
 			t.Fatal(err)
@@ -336,7 +358,7 @@ func TestRawCancelWhilePending(t *testing.T) {
 func TestRawTamperedPartialFailsIntegrityAndIsDiscarded(t *testing.T) {
 	a := newHarness(t, "Peer", harnessOpts{})
 	b := newHarness(t, "Receiver", harnessOpts{})
-	payload := make([]byte, 1<<20) // 1 MiB, ack threshold
+	payload := make([]byte, 1<<20+333) // just over the 1 MiB ack threshold
 	for i := range payload {
 		payload[i] = byte(i*31 + 7)
 	}
@@ -351,7 +373,7 @@ func TestRawTamperedPartialFailsIntegrityAndIsDiscarded(t *testing.T) {
 	if acc.Offset != 0 {
 		t.Fatalf("offset = %d", acc.Offset)
 	}
-	rawSendData(t, conn, id, 0, payload[:1<<20])
+	rawSendChunks(t, conn, id, 0, payload[:1<<20])
 	// Wait for the receiver to acknowledge 1 MiB, then drop the connection
 	// mid-transfer (sender-side network failure).
 	ack := rawReadType(t, conn, 3*time.Second, proto.TypeAck)
@@ -415,7 +437,7 @@ func TestRawValidResumeCompletesAndVerifies(t *testing.T) {
 		t.Fatal(err)
 	}
 	rawReadType(t, conn, 2*time.Second, proto.TypeAccept)
-	rawSendData(t, conn, id, 0, payload[:1<<20])
+	rawSendChunks(t, conn, id, 0, payload[:1<<20])
 	rawReadType(t, conn, 3*time.Second, proto.TypeAck)
 	_ = conn.Close()
 	b.waitTransfer(id, 3*time.Second, StateInterrupted)
@@ -427,7 +449,7 @@ func TestRawValidResumeCompletesAndVerifies(t *testing.T) {
 	if acc.Offset != 1<<20 {
 		t.Fatalf("resume offset = %d, want %d", acc.Offset, 1<<20)
 	}
-	rawSendData(t, conn2, id, acc.Offset, payload[acc.Offset:])
+	rawSendChunks(t, conn2, id, acc.Offset, payload[acc.Offset:])
 	rawEnd(t, conn2, id, payload)
 	comp := rawReadType(t, conn2, 3*time.Second, proto.TypeComplete)
 	if comp.SavedName != "resume-ok.bin" {
