@@ -1,6 +1,7 @@
 # DragZone — Project Status
 
-> State: **v0.1.0 release candidate complete for macOS (verified); Windows cross-built (runtime unverified).**
+> State: **v0.1.0 published** — https://github.com/sonedxe/dragzone (branch `main`, annotated tag `v0.1.0`,
+> GitHub release with macOS/Windows/CLI zips + `SHA256SUMS.txt`). macOS verified; Windows cross-built (runtime unverified).
 > This file is the resume point for any further work.
 
 ## Summary
