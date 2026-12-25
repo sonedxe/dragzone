@@ -1,0 +1,4 @@
+b78b1b81cca541ee33622519daa211f7c49ac7ad6cc8b96486e88ddb97f603a7  DragZone-0.1.0-macos-arm64.zip
+e4bfbe86ca4fdf0e650c097f3a5581f78b6a8af05dcd57e8ac37919b730e9de5  DragZone-0.1.0-windows-amd64.zip
+3b20400391ec62100c92f7a0108803ef9eef9f42858fc6b9aed70716dd1a8d39  dragzone-cli-0.1.0-macos-arm64.zip
+58a64c395223b2ab663a8ad74f34c0470fec5644757061f0fba5496260fadf78  dragzone-cli-0.1.0-windows-amd64.zip

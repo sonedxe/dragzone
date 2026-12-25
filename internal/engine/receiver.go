@@ -65,12 +65,38 @@ type offerHandle struct {
 	expiresAt  time.Time
 }
 
+// writePartialMeta atomically writes resume metadata. It deliberately skips
+// fsync: the metadata is only a hint for resuming, and final file integrity is
+// always verified against the SHA-256 carried in the protocol.
 func writePartialMeta(path string, meta partialMeta) error {
 	b, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
 		return err
 	}
-	return fsutil.AtomicWriteFile(path, append(b, '\n'), 0o600)
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".meta-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(append(b, '\n')); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 func readPartialMeta(path string) (partialMeta, error) {

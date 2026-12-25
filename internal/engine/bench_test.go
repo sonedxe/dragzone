@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,13 +27,20 @@ type benchNode struct {
 	autoOffer bool
 }
 
-func newBenchNode(b *testing.B, name, dir string, port int, autoAccept bool) *benchNode {
+func newBenchNode(b *testing.B, name, dir string, autoAccept bool) *benchNode {
 	b.Helper()
 	cfgDir := filepath.Join(dir, name+"-cfg")
 	dl := filepath.Join(dir, name+"-dl")
 	if err := os.MkdirAll(dl, 0o755); err != nil {
 		b.Fatal(err)
 	}
+	// Pick a free TCP port for this benchmark node.
+	ln, lerr := net.Listen("tcp4", "127.0.0.1:0")
+	if lerr != nil {
+		b.Fatal(lerr)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
 	st, err := config.Load(cfgDir)
 	if err != nil {
 		b.Fatal(err)
@@ -46,6 +54,7 @@ func newBenchNode(b *testing.B, name, dir string, port int, autoAccept bool) *be
 		b.Fatal(err)
 	}
 	bn := &benchNode{name: name, dl: dl, done: map[string]bool{}, failed: map[string]string{}, peers: map[string]Peer{}, autoOffer: autoAccept}
+	var nodeRef atomic.Pointer[Node]
 	node, err := New(Options{
 		ConfigDir:  cfgDir,
 		AppVersion: "bench",
@@ -66,7 +75,11 @@ func newBenchNode(b *testing.B, name, dir string, port int, autoAccept bool) *be
 			case EventOffer:
 				o := ev.Data.(OfferView)
 				if bn.autoOffer {
-					go func() { _ = node.RespondOffer(o.TransferID, true) }()
+					go func() {
+						if n := nodeRef.Load(); n != nil {
+							_ = n.RespondOffer(o.TransferID, true)
+						}
+					}()
 				}
 			case EventPeers:
 				list := ev.Data.([]Peer)
@@ -82,6 +95,7 @@ func newBenchNode(b *testing.B, name, dir string, port int, autoAccept bool) *be
 	if err != nil {
 		b.Fatalf("New(%s): %v", name, err)
 	}
+	nodeRef.Store(node)
 	bn.n = node
 	b.Cleanup(func() { node.Close() })
 	return bn
@@ -165,8 +179,8 @@ func BenchmarkHashSHA256_1GiB(b *testing.B) {
 
 func BenchmarkTLSHandshakeLoopback(b *testing.B) {
 	dir := b.TempDir()
-	a := newBenchNode(b, "A", dir, 0, false)
-	c := newBenchNode(b, "C", dir, 0, false)
+	a := newBenchNode(b, "A", dir, false)
+	c := newBenchNode(b, "C", dir, false)
 	addr := net.JoinHostPort("127.0.0.1", fmt.Sprint(c.n.Port()))
 	ctx := context.Background()
 	b.ResetTimer()
@@ -181,8 +195,8 @@ func BenchmarkTLSHandshakeLoopback(b *testing.B) {
 
 func benchTransfer(b *testing.B, size int64) {
 	dir := b.TempDir()
-	a := newBenchNode(b, "A", dir, 0, false)
-	c := newBenchNode(b, "C", dir, 0, true) // auto-accept offers
+	a := newBenchNode(b, "A", dir, false)
+	c := newBenchNode(b, "C", dir, true) // auto-accept offers
 	connectBenchNodes(b, a, c)
 	path := filepath.Join(dir, "payload.bin")
 	makeZeroFile(b, path, size)
@@ -217,8 +231,8 @@ func BenchmarkTransfer512MiB(b *testing.B) {
 // (including the TLS handshake, offer/accept, hashing, and finalization).
 func BenchmarkSmallFileRoundTrip(b *testing.B) {
 	dir := b.TempDir()
-	a := newBenchNode(b, "A", dir, 0, false)
-	c := newBenchNode(b, "C", dir, 0, true)
+	a := newBenchNode(b, "A", dir, false)
+	c := newBenchNode(b, "C", dir, true)
 	connectBenchNodes(b, a, c)
 	path := filepath.Join(dir, "tiny.txt")
 	if err := os.WriteFile(path, []byte("hello dragzone benchmark payload\n"), 0o644); err != nil {

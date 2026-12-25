@@ -1,11 +1,8 @@
 # Build outputs
 /build/bin/
 /dist/
-*.exe
 *.app/
 *.dmg
-*.zip
-!frontend/dist/
 
 # Go
 *.test
