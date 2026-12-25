@@ -11,10 +11,10 @@ import (
 )
 
 const (
-	mdnsService  = "_dragzone._tcp"
-	mdnsDomain   = "local."
-	mdnsBrowse   = 9 * time.Second
-	mdnsRestart  = 500 * time.Millisecond
+	mdnsService = "_dragzone._tcp"
+	mdnsDomain  = "local."
+	mdnsBrowse  = 9 * time.Second
+	mdnsRestart = 500 * time.Millisecond
 )
 
 // mdnsServer is the subset of *zeroconf.Server used by the manager.

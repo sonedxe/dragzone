@@ -31,6 +31,7 @@
     lastRecentDay: '',
     lastRecentRender: 0,
     fatal: false,
+    update: { info: null, progress: null, dismissed: false, busy: false, error: null, installMsg: null, checking: false, checkError: null },
   };
 
   // ---------------------------------------------------------------------------
@@ -111,16 +112,23 @@
 
   function formatWhen(iso) {
     if (!iso) return '';
-    const t = new Date(iso).getTime();
+    const d = new Date(iso);
+    const t = d.getTime();
     if (isNaN(t)) return '';
-    const diff = Math.max(0, Date.now() - t) / 1000;
-    if (diff < 8) return 'just now';
-    if (diff < 60) return `${Math.floor(diff)}s ago`;
-    if (diff < 3600) return `${Math.floor(diff / 60)} min ago`;
-    const d = new Date(t);
-    const hh = String(d.getHours()).padStart(2, '0');
-    const mm = String(d.getMinutes()).padStart(2, '0');
-    return `${hh}:${mm}`;
+    const now = new Date();
+    const diff = Math.max(0, now.getTime() - t) / 1000;
+    const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+    if (sameDay) {
+      if (diff < 8) return 'just now';
+      if (diff < 60) return `${Math.floor(diff)}s ago`;
+      if (diff < 3600) return `${Math.floor(diff / 60)} min ago`;
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    }
+    const yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    if (d.getFullYear() === yest.getFullYear() && d.getMonth() === yest.getMonth() && d.getDate() === yest.getDate()) return 'yesterday';
+    const opts = { month: 'short', day: 'numeric' };
+    if (d.getFullYear() !== now.getFullYear()) opts.year = 'numeric';
+    return d.toLocaleDateString(undefined, opts);
   }
 
   function formatCountdown(ms) {
@@ -551,10 +559,11 @@
     const eta = formatEta(t.eta_seconds);
     switch (t.state) {
       case 'queued':
-        return `${dir} · Queued · ${formatBytes(t.size)}`;
+        return t.detail ? `${dir} · ${t.detail}` : `${dir} · Queued · ${formatBytes(t.size)}`;
       case 'preparing': {
         const pct = t.size > 0 ? Math.min(99, Math.floor((t.bytes / t.size) * 100)) : 0;
-        return `${dir} · Preparing file… ${pct}% of ${formatBytes(t.size)}`;
+        const label = t.detail || 'Preparing…';
+        return t.size > 0 ? `${dir} · ${label} ${pct}% of ${formatBytes(t.size)}` : `${dir} · ${label}`;
       }
       case 'waiting':
         return t.detail || `Waiting for ${t.peer_name} to accept…`;
@@ -690,11 +699,13 @@
     if (!list) return;
     S.lastRecentRender = Date.now();
     const items = terminalList();
+    const clearBtn = $('btnClearHistory');
+    if (clearBtn) clearBtn.hidden = items.length === 0;
     if (!items.length) {
       list.replaceChildren(el('div', { class: 'recent-empty' },
         icon('clock'),
         el('div', {}, el('b', { text: 'No transfers yet' })),
-        el('div', { text: 'Files you send and receive appear here for this session.' }),
+        el('div', { text: 'Files you send and receive appear here — even after you restart DragZone.' }),
       ));
       return;
     }
@@ -829,10 +840,293 @@
     renderDeviceCard();
     renderPeers();
     renderDropzone();
+    renderUpdatePill();
     renderActive();
     renderRecent();
     renderPrompt();
     if (S.modal === 'troubleshoot') updateDiagLive();
+  }
+
+  // ---------------------------------------------------------------------------
+  // In-app updates (GitHub Releases feed, one-click install)
+  // ---------------------------------------------------------------------------
+  function openReleasePage(url) {
+    if (!url) return;
+    const a = api(); if (!a) return;
+    a.OpenReleasePage(url).catch((e) => toast('error', 'Couldn’t open the release page', errText(e)));
+  }
+
+  function platformSummary() {
+    const i = S.info || {};
+    const p = i.platform || '';
+    const a = i.arch || '';
+    if (p === 'macos') {
+      const chip = a === 'arm64' ? 'Apple Silicon (arm64)' : a === 'amd64' ? 'Intel (x86_64)' : a;
+      return `macOS · ${chip}${i.universal ? ' · Universal' : ''}`;
+    }
+    if (p === 'windows') return `Windows · ${a === 'amd64' ? 'x64' : a === 'arm64' ? 'ARM64' : a}`;
+    if (p === 'linux') return `Linux · ${a}`;
+    return `${p} · ${a}`;
+  }
+
+  function logoSvg() {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS(SVG_NS, 'use');
+    use.setAttribute('href', '#i-logo');
+    svg.appendChild(use);
+    return svg;
+  }
+
+  function assetPlatformLabel(name) {
+    const n = String(name || '');
+    if (n.includes('macos-universal')) return 'macOS · Universal (Apple Silicon + Intel)';
+    if (n.includes('macos-arm64')) return 'macOS · Apple Silicon';
+    if (n.includes('macos-amd64')) return 'macOS · Intel';
+    if (n.includes('windows-amd64')) return 'Windows · x64';
+    return '';
+  }
+
+  function updatePhaseInfo() {
+    const u = S.update;
+    const phase = u.progress ? u.progress.phase : (u.installMsg || null);
+    if (u.error) return { phase: 'error', text: u.error, pct: null, indet: false };
+    switch (phase) {
+      case 'starting': return { phase, text: 'Starting download…', pct: null, indet: true };
+      case 'downloading': {
+        const p = u.progress || {};
+        const pct = p.percent != null ? p.percent : 0;
+        const text = p.total ? `Downloading… ${formatBytes(p.received || 0)} of ${formatBytes(p.total)} (${pct}%)` : `Downloading… ${formatBytes(p.received || 0)}`;
+        return { phase, text, pct, indet: false };
+      }
+      case 'verifying': return { phase, text: 'Verifying the update (SHA-256)…', pct: null, indet: true };
+      case 'extracting': return { phase, text: 'Preparing the update…', pct: null, indet: true };
+      case 'installing': return { phase, text: 'Installing update…', pct: null, indet: true };
+      case 'restarting': return { phase, text: 'Restarting DragZone — it will reopen in a moment…', pct: null, indet: true };
+      default: return { phase: null, text: '', pct: null, indet: false };
+    }
+  }
+
+  // Subtle pill in the title bar: "Update v0.2.1" (or "Updating… 42%").
+  function renderUpdatePill() {
+    const pill = $('updatePill');
+    if (!pill) return;
+    const u = S.update;
+    const info = u.info;
+    if (!info || !info.available) { pill.hidden = true; return; }
+    pill.hidden = false;
+    const busy = u.busy || !!u.progress || !!u.installMsg;
+    const cur = (S.info && S.info.version) || info.current_version || '';
+    let label = `Update v${info.latest_version}`;
+    if (busy) {
+      const ph = updatePhaseInfo();
+      label = ph.phase === 'downloading' && ph.pct != null ? `Updating… ${ph.pct}%` : 'Updating…';
+    }
+    $('updatePillText').textContent = label;
+    pill.classList.toggle('busy', busy);
+    const tip = busy ? 'Installing update — click to see progress' : `Update available: v${info.latest_version} (installed: v${cur})`;
+    pill.title = tip;
+    pill.setAttribute('aria-label', tip);
+  }
+
+  async function installUpdate() {
+    const a = api();
+    if (!a || S.update.busy) return;
+    S.update.busy = true;
+    S.update.error = null;
+    S.update.installMsg = 'starting';
+    S.update.progress = null;
+    renderUpdatePill(); refreshUpdateModal(); refreshUpdateSettingsUI();
+    try {
+      await a.InstallUpdate();
+      S.update.installMsg = 'restarting';
+    } catch (e) {
+      S.update.busy = false;
+      S.update.installMsg = null;
+      S.update.progress = null;
+      S.update.error = errText(e);
+      toast('error', 'Update failed', errText(e), { duration: 9000 });
+    }
+    renderUpdatePill(); refreshUpdateModal(); refreshUpdateSettingsUI();
+  }
+
+  function buildUpdateModal() {
+    const info = S.update.info || {};
+    const cur = (S.info && S.info.version) || info.current_version || '';
+    const notesText = info.notes && info.notes.trim() ? info.notes.trim() : 'No release notes were provided for this release.';
+    let meta = '';
+    if (info.published_at) {
+      const d = new Date(info.published_at);
+      if (!isNaN(d.getTime())) meta += 'Released ' + d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) + ' · ';
+    }
+    if (info.asset_size) meta += formatBytes(info.asset_size) + ' · ';
+    meta += assetPlatformLabel(info.asset_name) || platformSummary();
+    const statusBox = el('div', { id: 'updStatusBox' });
+    const progressBox = el('div', { class: 'update-progress-box', id: 'updProgressBox', hidden: true });
+    const foot = el('div', { class: 'modal-foot', id: 'updFoot' });
+    S.updateModalRefs = { statusBox, progressBox, foot };
+    const modal = el('div', { class: 'modal update', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'updateTitle' },
+      el('div', { class: 'modal-head' },
+        el('div', { class: 'update-head-icon' }, icon('download')),
+        el('div', { class: 'modal-head-text' },
+          el('h2', { class: 'modal-title', id: 'updateTitle', text: 'Software update' }),
+          el('div', { class: 'modal-desc', text: `A newer version of DragZone is available — you have v${cur}.` }),
+        ),
+        modalCloseButton(),
+      ),
+      el('div', { class: 'modal-body' },
+        el('div', { class: 'uv-box' },
+          el('div', { class: 'uv-row' },
+            el('div', { class: 'uv-col' },
+              el('div', { class: 'uv-label', text: 'Installed' }),
+              el('div', { class: 'uv-ver', text: 'v' + cur }),
+            ),
+            el('div', { class: 'uv-arrow' }, icon('arrow-right')),
+            el('div', { class: 'uv-col right' },
+              el('div', { class: 'uv-label', text: 'Available' }),
+              el('div', { class: 'uv-ver new', text: 'v' + (info.latest_version || '') }),
+            ),
+          ),
+          el('div', { class: 'uv-meta', text: meta }),
+        ),
+        el('div', { class: 'notes-card' },
+          el('div', { class: 'notes-head', text: `What’s new in v${info.latest_version || ''}` }),
+          el('pre', { class: 'release-notes', text: notesText }),
+        ),
+        statusBox,
+        progressBox,
+      ),
+      foot,
+    );
+    refreshUpdateModal();
+    return modal;
+  }
+
+  function refreshUpdateModal() {
+    if (S.modal !== 'update' || !S.modalEl || !S.updateModalRefs) return;
+    const refs = S.updateModalRefs;
+    if (!refs.statusBox.isConnected) { S.updateModalRefs = null; return; }
+    const u = S.update;
+    const info = u.info || {};
+    const busy = u.busy || !!u.progress || !!u.installMsg;
+    const ph = updatePhaseInfo();
+
+    refs.statusBox.replaceChildren();
+    if (u.error) {
+      refs.statusBox.appendChild(el('div', { class: 'form-error', text: 'Update failed: ' + u.error }));
+    } else if (!busy) {
+      if (info.can_install) {
+        refs.statusBox.appendChild(el('div', { class: 'setting-help', text: 'The update is downloaded from GitHub Releases, verified against the release’s SHA-256 checksums and installed automatically. DragZone restarts itself when it finishes.' }));
+      } else {
+        refs.statusBox.appendChild(el('div', { class: 'update-note-warn', text: info.reason || 'Automatic installation is not available for this copy. Download the new version from the release page.' }));
+      }
+    }
+    refs.statusBox.hidden = !refs.statusBox.hasChildNodes();
+
+    refs.progressBox.replaceChildren();
+    if (busy && !u.error) {
+      refs.progressBox.hidden = false;
+      const fill = el('div', { class: 'up-fill' + (ph.indet ? ' indeterminate' : '') });
+      if (!ph.indet && ph.pct != null) fill.style.width = ph.pct + '%';
+      refs.progressBox.append(
+        el('div', { class: 'upd-status-line', text: ph.text }),
+        el('div', { class: 'up-track', role: 'progressbar', 'aria-label': 'Update progress', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': ph.pct != null ? String(ph.pct) : '' }, fill),
+      );
+    } else {
+      refs.progressBox.hidden = true;
+    }
+
+    refs.foot.replaceChildren();
+    if (busy && !u.error) {
+      refs.foot.appendChild(el('button', { class: 'btn secondary', type: 'button', onclick: () => setModal(null) }, 'Hide'));
+      return;
+    }
+    refs.foot.appendChild(el('button', { class: 'btn ghost', type: 'button', onclick: () => setModal(null) }, 'Later'));
+    if (info.html_url) refs.foot.appendChild(el('button', { class: 'btn secondary', type: 'button', onclick: () => openReleasePage(info.html_url) }, 'Release notes'));
+    if (info.can_install) {
+      refs.foot.appendChild(el('button', { class: 'btn primary', type: 'button', onclick: () => installUpdate() }, icon('download'), u.error ? 'Try again' : 'Update now'));
+    } else if (info.html_url) {
+      refs.foot.appendChild(el('button', { class: 'btn primary', type: 'button', onclick: () => openReleasePage(info.html_url) }, icon('download'), 'Download'));
+    }
+  }
+
+  function updateSettingsStatusText() {
+    const node = $('updStatus');
+    if (!node) return;
+    const u = S.update;
+    const info = u.info;
+    const ver = (S.info && S.info.version) || (info && info.current_version) || '';
+    node.className = 'upd-status';
+    if (u.checking) { node.textContent = 'Checking GitHub Releases…'; return; }
+    if (u.busy) { node.textContent = 'Installing update…'; return; }
+    if (u.checkError) { node.className = 'upd-status bad'; node.textContent = 'Couldn’t check for updates: ' + u.checkError; return; }
+    if (u.error) { node.className = 'upd-status bad'; node.textContent = 'Update failed: ' + u.error; return; }
+    if (info && info.available) {
+      node.replaceChildren('Version ', el('strong', { text: 'v' + ver }), ` · update v${info.latest_version} is available`);
+      return;
+    }
+    if (info && info.up_to_date) {
+      const latest = info.latest_version && info.latest_version !== ver ? ` (latest v${info.latest_version})` : '';
+      node.className = 'upd-status ok';
+      node.replaceChildren('Version ', el('strong', { text: 'v' + ver }), ` · up to date${latest}`);
+      return;
+    }
+    node.replaceChildren('Version ', el('strong', { text: 'v' + ver }));
+  }
+
+  // "What's new in this version": bundled notes for the running version, or
+  // the latest release notes when the running version is the latest release.
+  function currentVersionNotes() {
+    if (S.info && S.info.release_notes) return S.info.release_notes;
+    const info = S.update.info;
+    const cur = (S.info && S.info.version) || '';
+    if (info && info.notes && info.latest_version === cur) return info.notes;
+    return '';
+  }
+
+  function refreshAboutNotes() {
+    const toggle = $('btnAboutNotes');
+    const wrap = $('aboutNotes');
+    if (!toggle || !wrap) return;
+    const cur = (S.info && S.info.version) || '';
+    const notes = currentVersionNotes();
+    if (!notes) { toggle.hidden = true; wrap.hidden = true; return; }
+    toggle.hidden = false;
+    const open = !wrap.hidden;
+    toggle.textContent = open ? `Hide what’s new in v${cur}` : `What’s new in v${cur}`;
+    wrap.replaceChildren(
+      el('div', { class: 'notes-head', text: `What’s new in DragZone v${cur}` }),
+      el('pre', { class: 'release-notes', text: notes }),
+    );
+    wrap.hidden = !open;
+  }
+
+  function refreshUpdateSettingsUI() {
+    const btn = $('btnCheckUpdate');
+    if (btn) {
+      btn.classList.toggle('busy', !!S.update.checking);
+      btn.textContent = S.update.checking ? 'Checking…' : 'Check for updates';
+    }
+    updateSettingsStatusText();
+    refreshAboutNotes();
+  }
+
+  async function manualUpdateCheck() {
+    const a = api();
+    if (!a || S.update.checking) return;
+    S.update.checking = true;
+    S.update.checkError = null;
+    refreshUpdateSettingsUI();
+    try {
+      const info = await a.CheckForUpdate();
+      S.update.info = info;
+    } catch (e) {
+      S.update.checkError = errText(e);
+    }
+    S.update.checking = false;
+    refreshUpdateSettingsUI();
+    renderUpdatePill();
+    refreshUpdateModal();
   }
 
   // ---------------------------------------------------------------------------
@@ -1039,6 +1333,7 @@
   function setModal(kind) {
     S.modal = kind;
     const root = $('modalRoot');
+    S.updateModalRefs = null;
     if (!kind) {
       S.modalEl = null;
       root.hidden = true;
@@ -1047,9 +1342,11 @@
       document.removeEventListener('keydown', onModalKeydown);
       return;
     }
-    S.modalEl = kind === 'settings' ? buildSettingsModal() : buildTroubleshootModal();
+    S.modalEl = kind === 'settings' ? buildSettingsModal() : kind === 'update' ? buildUpdateModal() : buildTroubleshootModal();
     root.hidden = false;
     root.replaceChildren(S.modalEl);
+    if (kind === 'update') refreshUpdateModal();
+    if (kind === 'settings') refreshUpdateSettingsUI();
     root.onclick = (ev) => { if (ev.target === root) setModal(null); };
     document.addEventListener('keydown', onModalKeydown);
   }
@@ -1081,6 +1378,16 @@
     });
     const autoInput = el('input', { type: 'checkbox', id: 'setAuto' });
     autoInput.checked = !!cfg.auto_accept_trusted;
+    const autoUpdateInput = el('input', { type: 'checkbox', id: 'setAutoUpdate' });
+    autoUpdateInput.checked = cfg.check_for_updates !== false;
+    const checkUpdateBtn = el('button', { class: 'btn secondary small', id: 'btnCheckUpdate', type: 'button' }, 'Check for updates');
+    checkUpdateBtn.addEventListener('click', () => manualUpdateCheck());
+    const aboutNotesToggle = el('button', { class: 'link-btn about-notes-toggle', id: 'btnAboutNotes', type: 'button', hidden: true }, 'What’s new');
+    const aboutNotesWrap = el('div', { class: 'notes-card about-notes', id: 'aboutNotes', hidden: true });
+    aboutNotesToggle.addEventListener('click', () => {
+      aboutNotesWrap.hidden = !aboutNotesWrap.hidden;
+      refreshAboutNotes();
+    });
     const seg = el('div', { class: 'segmented', role: 'radiogroup', 'aria-label': 'Appearance' });
     let appearance = cfg.appearance || 'system';
     const opts = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']];
@@ -1119,6 +1426,7 @@
     };
     fillTrusted();
     S.modalRefs = { fillTrusted };
+    refreshUpdateSettingsUI();
 
     let saving = false;
     const showErr = (msg) => { errEl.textContent = msg; errEl.hidden = false; };
@@ -1134,6 +1442,7 @@
       if (dl !== cfg.download_dir) patch.download_dir = dl;
       if (autoInput.checked !== !!cfg.auto_accept_trusted) patch.auto_accept_trusted = autoInput.checked;
       if (appearance !== (cfg.appearance || 'system')) patch.appearance = appearance;
+      if (autoUpdateInput.checked !== (cfg.check_for_updates !== false)) patch.check_for_updates = autoUpdateInput.checked;
       if (!Object.keys(patch).length) { setModal(null); return; }
       saving = true;
       saveBtn.classList.add('busy'); saveBtn.textContent = 'Saving…';
@@ -1181,6 +1490,33 @@
         el('div', { class: 'setting-group' },
           el('div', { class: 'setting-label', text: 'Appearance' }),
           seg,
+        ),
+        el('div', { class: 'setting-group' },
+          el('div', { class: 'setting-label', text: 'About & updates' }),
+          el('div', { class: 'about-card' },
+            el('div', { class: 'about-logo' }, logoSvg()),
+            el('div', { class: 'about-text', title: (S.info && S.info.config_dir) ? `Data folder: ${S.info.config_dir}` : '' },
+              el('div', { class: 'about-title' },
+                el('span', { class: 'about-name', text: 'DragZone' }),
+                el('span', { class: 'about-ver', text: 'v' + ((S.info && S.info.version) || '') }),
+              ),
+              el('div', { class: 'about-sub', text: `Protocol DZP/${(S.info && S.info.protocol) || 1} · ${platformSummary()}` }),
+            ),
+          ),
+          aboutNotesToggle,
+          aboutNotesWrap,
+          el('div', { class: 'update-settings-row' },
+            el('div', { class: 'upd-status', id: 'updStatus' }, 'Version ', el('strong', { text: 'v' + ((S.info && S.info.version) || '') })),
+            checkUpdateBtn,
+          ),
+          el('label', { class: 'switch' },
+            autoUpdateInput,
+            el('span', { class: 'switch-track' }),
+            el('span', { class: 'switch-text' },
+              el('span', { class: 'switch-title', text: 'Check for updates automatically' }),
+              el('span', { class: 'switch-desc', text: 'Asks GitHub Releases at startup and offers one-click updates verified by SHA-256. No personal data is sent.' }),
+            ),
+          ),
         ),
         el('div', { class: 'setting-group' },
           el('div', { class: 'setting-label', text: 'Verified devices' }),
@@ -1262,6 +1598,8 @@
       `Download folder: ${st.download_dir || ''}`,
       `Partial folder: ${st.partial_dir || ''}`,
       `Config folder: ${st.config_dir || ''}`,
+      `History: ${terminalList().length} finished transfers (${(st.config_dir || '')}/history.json)`,
+      `Updates: automatic check ${(S.config && S.config.check_for_updates !== false) ? 'on' : 'off'} · current v${S.info ? S.info.version : '?'}${S.update.info && S.update.info.latest_version ? ' · latest checked v' + S.update.info.latest_version : ''}`,
       'Peers:',
     ];
     if (!S.peers.length) lines.push('  (none discovered)');
@@ -1422,12 +1760,39 @@
       S.trusted = Array.isArray(list) ? list : [];
       if (S.modal === 'settings' && S.modalRefs && S.modalRefs.fillTrusted) S.modalRefs.fillTrusted();
     });
+    r.EventsOn('history_cleared', () => {
+      for (const [id, t] of S.transfers) {
+        if (TERMINAL.has(t.state)) S.transfers.delete(id);
+      }
+      S.order = S.order.filter((id) => S.transfers.has(id));
+      renderActive();
+      renderRecent();
+    });
+    r.EventsOn('update_available', (info) => {
+      if (!info) return;
+      S.update.info = info;
+      S.update.checkError = null;
+      if (info.available) S.update.error = null;
+      renderUpdatePill();
+      refreshUpdateModal();
+      refreshUpdateSettingsUI();
+    });
+    r.EventsOn('update_progress', (p) => {
+      if (!p) return;
+      S.update.progress = p;
+      S.update.busy = true;
+      S.update.error = null;
+      renderUpdatePill();
+      refreshUpdateModal();
+      refreshUpdateSettingsUI();
+    });
   }
 
   // ---------------------------------------------------------------------------
   // Wiring static controls
   // ---------------------------------------------------------------------------
   function wireStaticControls() {
+    $('updatePill').addEventListener('click', () => { if (S.update.info && S.update.info.available) setModal('update'); });
     $('btnSettings').addEventListener('click', () => setModal(S.modal === 'settings' ? null : 'settings'));
     $('btnTroubleshoot').addEventListener('click', () => setModal(S.modal === 'troubleshoot' ? null : 'troubleshoot'));
     $('btnEditName').addEventListener('click', () => setModal('settings'));
@@ -1452,6 +1817,13 @@
     $('btnOpenFolder').addEventListener('click', async () => {
       const a = api(); if (!a) return;
       try { await a.OpenDownloadFolder(); } catch (e) { toast('error', 'Couldn\'t open the download folder', errText(e)); }
+    });
+    $('btnClearHistory').addEventListener('click', async () => {
+      const a = api(); if (!a) return;
+      try {
+        await a.ClearHistory();
+        toast('info', 'History cleared', 'Finished transfers were removed from the list.', { duration: 3000 });
+      } catch (e) { toast('error', 'Couldn\'t clear history', errText(e)); }
     });
 
     // Collapsible connect-by-address form
@@ -1542,21 +1914,31 @@
     }
     hydrate(st);
     applyTheme();
+    try {
+      const cached = await api().GetCachedUpdate();
+      if (cached) S.update.info = cached;
+    } catch (_) { /* optional */ }
     renderAll();
     setInterval(tick, 500);
     // Refresh status once after startup so discovery states are current.
     try { const fresh = await api().GetState(); S.status = fresh.status; S.peers = fresh.peers || S.peers; ensureSelection(); renderHeader(); renderDeviceCard(); renderPeers(); renderDropzone(); if (S.modal === 'troubleshoot') updateDiagLive(); } catch (_) {}
   }
 
+  function describeUIError(e) {
+    if (e == null) return 'Unknown error';
+    const msg = e.message ? String(e.message) : errText(e);
+    return e.stack ? `${msg}\n${e.stack}` : msg;
+  }
+
   window.addEventListener('error', (ev) => {
-    if (!S.fatal) showFatal('Something went wrong while drawing the interface.', (ev.error && ev.error.stack) || ev.message || 'Unknown error');
+    if (!S.fatal) showFatal('Something went wrong while drawing the interface.', describeUIError(ev.error || ev.message));
   });
   window.addEventListener('unhandledrejection', (ev) => {
     const reason = ev.reason;
-    const text = (reason && reason.stack) || errText(reason);
-    if (!S.fatal && /TypeError|ReferenceError|SyntaxError/.test(text)) showFatal('Something went wrong while drawing the interface.', text);
+    const text = describeUIError(reason);
+    if (!S.fatal && /TypeError|ReferenceError|SyntaxError|is not/i.test(text)) showFatal('Something went wrong while drawing the interface.', text);
   });
 
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { init().catch((e) => showFatal('Something went wrong while starting the interface.', (e && e.stack) || errText(e))); });
-  else init().catch((e) => showFatal('Something went wrong while starting the interface.', (e && e.stack) || errText(e)));
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { init().catch((e) => showFatal('Something went wrong while starting the interface.', describeUIError(e))); });
+  else init().catch((e) => showFatal('Something went wrong while starting the interface.', describeUIError(e)));
 })();

@@ -13,15 +13,16 @@ import (
 
 // Event types emitted to subscribers (OnEvent callback).
 const (
-	EventPeers      = "peers"       // data: []Peer
-	EventTransfer   = "transfer"    // data: Transfer
-	EventOffer      = "offer"       // data: OfferView (incoming offer needs a decision)
-	EventOfferClose = "offer_closed" // data: OfferClosed
-	EventPairPrompt = "pair_prompt" // data: PairPrompt
-	EventPairClosed = "pair_closed" // data: PairResult
-	EventStatus     = "status"      // data: Status
-	EventConfig     = "config"      // data: config.Config
-	EventTrusted    = "trusted"     // data: []config.TrustedPeer
+	EventPeers          = "peers"           // data: []Peer
+	EventTransfer       = "transfer"        // data: Transfer
+	EventOffer          = "offer"           // data: OfferView (incoming offer needs a decision)
+	EventOfferClose     = "offer_closed"    // data: OfferClosed
+	EventPairPrompt     = "pair_prompt"     // data: PairPrompt
+	EventPairClosed     = "pair_closed"     // data: PairResult
+	EventStatus         = "status"          // data: Status
+	EventConfig         = "config"          // data: config.Config
+	EventTrusted        = "trusted"         // data: []config.TrustedPeer
+	EventHistoryCleared = "history_cleared" // data: nil (finished transfers removed)
 )
 
 // Transfer states.

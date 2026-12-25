@@ -63,10 +63,10 @@ type Options struct {
 
 // Manager runs mDNS and UDP broadcast discovery for one device.
 type Manager struct {
-	opts   Options
-	ctx    context.Context
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	opts    Options
+	ctx     context.Context
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
 	started bool
 
 	mu         sync.Mutex

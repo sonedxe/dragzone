@@ -65,8 +65,9 @@ func (n *Node) sendWorker() {
 	}
 }
 
-// runSend executes one outgoing transfer: hash, offer, stream (with bounded
-// automatic resume on network failures), and completion handling.
+// runSend executes one outgoing transfer: prepare (hash a file, or compress a
+// folder to ZIP and hash the archive), offer, stream (with bounded automatic
+// resume on network failures), and completion handling.
 func (n *Node) runSend(job *sendJob) {
 	ctx := job.ctx
 	id := job.transferID
@@ -75,39 +76,89 @@ func (n *Node) runSend(job *sendJob) {
 	}
 	peerName := n.peerDisplayName(job.peerID)
 
-	st1, err := os.Stat(job.path)
-	if err != nil {
-		n.markTerminal(id, StateFailed, "file_unreadable", "The file can't be read anymore.", false)
-		return
-	}
-	if !st1.Mode().IsRegular() {
-		n.markTerminal(id, StateFailed, "not_a_file", "Only regular files can be sent.", false)
-		return
-	}
+	srcPath := job.path
+	var st1 os.FileInfo
+	var sha string
 
-	n.resetMeter(id, 0)
-	n.updateTransfer(id, true, func(t *Transfer) {
-		t.State = StatePreparing
-		t.Detail = "Preparing file…"
-		t.Attempt = 1
-		t.Size = st1.Size()
-	})
-	sha, size, err := hashFile(ctx, job.path, func(read int64) {
-		n.updateTransfer(id, false, func(t *Transfer) { t.Bytes = read })
-	})
-	if err != nil {
-		if ctx.Err() != nil {
-			return // cancelled while preparing
+	if job.isDir {
+		// Folders are compressed to a temporary ZIP archive which is then sent
+		// like any other file. The archive is removed when runSend returns.
+		est, err := estimateZip(ctx, srcPath)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			n.markTerminal(id, StateFailed, "zip_failed", fmt.Sprintf("Couldn't read the folder: %v", err), false)
+			return
 		}
-		n.markTerminal(id, StateFailed, "file_read_failed", fmt.Sprintf("Couldn't read the file: %v", err), false)
-		return
-	}
-	st2, serr := os.Stat(job.path)
-	if serr != nil || st2.Size() != st1.Size() || !st2.ModTime().Equal(st1.ModTime()) || size != st1.Size() {
-		n.markTerminal(id, StateFailed, "file_changed", "The file changed while it was being prepared. Try again.", false)
-		return
+		n.resetMeter(id, 0)
+		n.updateTransfer(id, true, func(t *Transfer) {
+			t.State = StatePreparing
+			t.Detail = "Compressing folder to ZIP…"
+			t.Attempt = 1
+			t.Size = est.TotalBytes
+		})
+		zipPath, _, zipSHA, zerr := zipDirectory(ctx, srcPath, filepath.Base(job.zipName), func(done int64) {
+			n.updateTransfer(id, false, func(t *Transfer) { t.Bytes = done })
+		})
+		if zerr != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			n.markTerminal(id, StateFailed, "zip_failed", "Couldn't compress the folder: "+zerr.Error(), false)
+			return
+		}
+		defer func() { _ = os.RemoveAll(filepath.Dir(zipPath)) }()
+		srcPath = zipPath
+		sha = zipSHA
+		stZip, serr := os.Stat(zipPath)
+		if serr != nil {
+			n.markTerminal(id, StateFailed, "file_read_failed", "The compressed folder couldn't be read.", false)
+			return
+		}
+		st1 = stZip
+		n.updateTransfer(id, true, func(t *Transfer) {
+			t.SHA256 = sha
+			t.Size = stZip.Size()
+			t.Bytes = 0
+		})
+	} else {
+		st, err := os.Stat(srcPath)
+		if err != nil {
+			n.markTerminal(id, StateFailed, "file_unreadable", "The file can't be read anymore.", false)
+			return
+		}
+		if !st.Mode().IsRegular() {
+			n.markTerminal(id, StateFailed, "not_a_file", "Only regular files and folders can be sent.", false)
+			return
+		}
+		n.resetMeter(id, 0)
+		n.updateTransfer(id, true, func(t *Transfer) {
+			t.State = StatePreparing
+			t.Detail = "Preparing file…"
+			t.Attempt = 1
+			t.Size = st.Size()
+		})
+		sum, size, herr := hashFile(ctx, srcPath, func(read int64) {
+			n.updateTransfer(id, false, func(t *Transfer) { t.Bytes = read })
+		})
+		if herr != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			n.markTerminal(id, StateFailed, "file_read_failed", fmt.Sprintf("Couldn't read the file: %v", herr), false)
+			return
+		}
+		st2, serr := os.Stat(srcPath)
+		if serr != nil || st2.Size() != st.Size() || !st2.ModTime().Equal(st.ModTime()) || size != st.Size() {
+			n.markTerminal(id, StateFailed, "file_changed", "The file changed while it was being prepared. Try again.", false)
+			return
+		}
+		sha = sum
+		st1 = st
 	}
 
+	size := st1.Size()
 	for attempt := 1; attempt <= maxSendAttempts; attempt++ {
 		if ctx.Err() != nil {
 			return
@@ -132,7 +183,7 @@ func (n *Node) runSend(job *sendJob) {
 			t.Resumable = false
 		})
 
-		res := n.sendOnce(ctx, id, job.peerID, job.path, st1, sha)
+		res := n.sendOnce(ctx, id, job.peerID, srcPath, st1, sha)
 		switch res.kind {
 		case sendOK:
 			n.updateTransfer(id, true, func(t *Transfer) {

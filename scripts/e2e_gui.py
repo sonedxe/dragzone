@@ -24,6 +24,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.environ.get("DRAGZONE_APP") or os.path.join(ROOT, "build", "bin", "DragZone.app", "Contents", "MacOS", "DragZone")
@@ -156,20 +157,38 @@ def main():
         env = dict(os.environ,
                    DRAGZONE_CONFIG_DIR=app_cfg, DRAGZONE_DOWNLOAD_DIR=app_dl,
                    DRAGZONE_QA_CONTROL=f"127.0.0.1:{qa_port}", DRAGZONE_LISTEN="127.0.0.1",
-                   DRAGZONE_PORT=str(gui_port))
-        app_proc = subprocess.Popen([APP], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                   DRAGZONE_PORT=str(gui_port),
+                   DRAGZONE_UPDATE_API="http://127.0.0.1:9")  # unreachable feed: no external update calls in this test
         qa = QA(qa_port)
-        deadline = time.time() + 20
-        while True:
+
+        def start_app():
+            proc = subprocess.Popen([APP], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            deadline = time.time() + 20
+            while True:
+                try:
+                    state = qa.state()
+                    if state["status"]["listening"]:
+                        qa.call("app_info")  # second call: make sure the new process is fully serving
+                        return proc, state
+                except Exception:
+                    pass
+                if time.time() > deadline:
+                    proc.kill()
+                    raise AssertionError("app did not become ready")
+                time.sleep(0.15)
+
+        def stop_app(proc):
             try:
-                st = qa.state()
-                if st["status"]["listening"]:
-                    break
+                urllib.request.urlopen(urllib.request.Request(qa.url, data=b'{"method":"quit"}', headers={"Content-Type": "application/json"}), timeout=3).read()
             except Exception:
                 pass
-            if time.time() > deadline:
-                raise AssertionError("app did not become ready")
-            time.sleep(0.15)
+            try:
+                proc.wait(timeout=6)
+            except Exception:
+                proc.kill()
+                proc.wait(timeout=3)
+
+        app_proc, st = start_app()
         gui_id = st["device"]["id"]
         gui_addr = st["status"]["primary_address"]
         print(f"app ready: id {gui_id[:8]} addr {gui_addr}")
@@ -351,6 +370,94 @@ def main():
             check(not os.path.exists(os.path.join(app_dl, "big-archive.bin")), "no final file after cancel")
             pdir = os.path.join(app_dl, ".dragzone-partial")
             check(not os.listdir(pdir), "no partial files left after cancel")
+
+        # 8) History persists across a full app restart; Clear history works.
+        print("8) History survives an app restart; Clear history empties it")
+        before = {t["id"]: t for t in qa.state()["transfers"] if t["state"] in ("done", "rejected", "cancelled", "failed")}
+        check(len(before) >= 4, f"{len(before)} finished transfers recorded before restart")
+        stop_app(app_proc)
+        app_proc = None
+        app_proc, st2 = start_app()
+        check(st2["device"]["id"] == gui_id, "restarted app kept the same device identity")
+        after = {t["id"]: t for t in st2["transfers"]}
+        missing = [tid for tid in before if tid not in after]
+        check(not missing, f"all {len(before)} history entries restored after restart")
+        rep = after[sent_id]
+        check(rep["state"] == "done" and rep["direction"] == "receive" and rep["saved_path"] == os.path.join(app_dl, "report.pdf"),
+              "restored entry keeps state, direction and saved path")
+        dup = [t for t in after.values() if t.get("saved_name") == "notes (1).txt"]
+        check(len(dup) == 1 and dup[0]["state"] == "done" and dup[0]["bytes"] == dup[0]["size"] and dup[0]["peer_trusted"] is True,
+              "restored entry keeps conflict name, verified flag and byte count")
+        check(os.path.exists(os.path.join(app_cfg, "history.json")), "history.json exists in the config directory")
+        mode = os.stat(os.path.join(app_cfg, "history.json")).st_mode & 0o777
+        check(mode == 0o600, f"history.json permissions are 0600 (got {oct(mode)})")
+        # The restarted app still sees the CLI as a peer (CLI connects to it again).
+        cli.send({"cmd": "connect", "addr": gui_addr})
+        cli.wait(lambda e: e.get("event") == "connected", 6, "cli reconnected after app restart", start=cli.mark())
+        qa.call("connect", addr=f"127.0.0.1:{cli_port}")
+        deadline = time.time() + 6
+        while time.time() < deadline:
+            p = app_peer()
+            if p and p["reachable"]:
+                break
+            time.sleep(0.1)
+        check(bool(app_peer() and app_peer()["reachable"]), "peer reachable again after app restart")
+        check(not any(p["trusted"] for p in qa.call("peers") if p["id"] == cli_id), "the peer untrusted in step 7 stays untrusted after restart")
+
+        # Clear history via the same engine method the UI button calls.
+        qa.call("clear_history")
+        left = [t for t in qa.state()["transfers"] if t["state"] in ("done", "rejected", "cancelled", "failed")]
+        check(left == [], "Clear history removed every finished transfer")
+        hf = json.load(open(os.path.join(app_cfg, "history.json")))
+        check(hf.get("entries") == [] or hf.get("entries") is None, "history.json emptied on disk")
+        stop_app(app_proc)
+        app_proc = None
+        app_proc, st3 = start_app()
+        left3 = [t for t in st3["transfers"] if t["state"] in ("done", "rejected", "cancelled", "failed")]
+        check(left3 == [], "cleared history stays empty after another restart")
+
+        # The third launch starts with an empty peer table again: reconnect both ways.
+        cli.send({"cmd": "connect", "addr": gui_addr})
+        cli.wait(lambda e: e.get("event") == "connected", 6, "cli reconnected for folder test", start=cli.mark())
+        qa.call("connect", addr=f"127.0.0.1:{cli_port}")
+        deadline = time.time() + 6
+        while time.time() < deadline:
+            p = app_peer()
+            if p and p["reachable"]:
+                break
+            time.sleep(0.1)
+        check(bool(app_peer() and app_peer()["reachable"]), "peer reachable for the folder test")
+
+        # 9) Dropping a folder compresses it to ZIP and sends the archive.
+        print("9) Folder is compressed to ZIP and delivered")
+        folder = os.path.join(src, "Project Folder")
+        os.makedirs(os.path.join(folder, "nested"), exist_ok=True)
+        with open(os.path.join(folder, "readme.txt"), "w") as f:
+            f.write("hello from a folder")
+        nested_data = os.urandom(300000)
+        with open(os.path.join(folder, "nested", "data.bin"), "wb") as f:
+            f.write(nested_data)
+        start = cli.mark()
+        tid9 = qa.call("send", peer=cli_id, paths=[folder])[0]
+        offer9 = cli.wait(lambda e: e.get("event") == "offer" and e["offer"]["transfer_id"] == tid9, 15, "folder offer", start=start)["offer"]
+        check(offer9["file_name"] == "Project Folder.zip" and offer9["size"] > 0, f"folder offered as {offer9['file_name']} ({offer9['size']} bytes)")
+        cli.send({"cmd": "accept", "transfer_id": tid9})
+        cli.transfer_state(tid9, {"done"}, 25, start)
+        recv9 = cli_dl_path = os.path.join(cli_dl, "Project Folder.zip")
+        with zipfile.ZipFile(cli_dl_path) as zf:
+            names = zf.namelist()
+            readme = zf.read("Project Folder/readme.txt").decode()
+            nested = zf.read("Project Folder/nested/data.bin")
+        check("Project Folder/readme.txt" in names and "Project Folder/nested/data.bin" in names, f"ZIP contains the folder tree ({len(names)} entries)")
+        check(readme == "hello from a folder" and nested == nested_data, "ZIP entry contents match the original folder")
+        deadline = time.time() + 8
+        while time.time() < deadline:
+            tr9 = [x for x in qa.state()["transfers"] if x["id"] == tid9]
+            if tr9 and tr9[0]["state"] == "done":
+                break
+            time.sleep(0.05)
+        check(tr9[0]["state"] == "done" and tr9[0]["file_name"] == "Project Folder.zip", "sender history records the delivered ZIP")
+        check(os.path.isdir(folder) and open(os.path.join(folder, "readme.txt")).read() == "hello from a folder", "original folder is untouched")
 
         print("ALL GUI+CLI E2E CHECKS PASSED")
         return 0

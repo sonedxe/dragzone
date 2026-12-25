@@ -15,10 +15,10 @@ import (
 	"dragzone/internal/config"
 	"dragzone/internal/discovery"
 	"dragzone/internal/identity"
+	"dragzone/internal/version"
 )
 
 const (
-	defaultAppVersion = "0.1.0"
 	sendQueueCapacity = 64
 	maxIncomingConns  = 64
 	maxSendWorkers    = 2
@@ -86,14 +86,16 @@ type Node struct {
 	xfers     map[string]*xferEntry
 	xferOrder []string
 	queue     chan *sendJob
+	// histMu serializes history file writes (xmu must not be held while writing).
+	histMu sync.Mutex
 
 	// Incoming transfer bookkeeping
-	inboundMu      sync.Mutex
-	inbound        map[string]*incomingRecord
-	pendingOffers  map[string]*offerHandle
-	inboundByConn  map[string]*serverConn
-	partialDir     string
-	dirMu          sync.RWMutex
+	inboundMu     sync.Mutex
+	inbound       map[string]*incomingRecord
+	pendingOffers map[string]*offerHandle
+	inboundByConn map[string]*serverConn
+	partialDir    string
+	dirMu         sync.RWMutex
 
 	// Pairing
 	pairsMu sync.Mutex
@@ -158,7 +160,7 @@ func New(opts Options) (*Node, error) {
 		opts.ConfigDir = config.DefaultDir()
 	}
 	if opts.AppVersion == "" {
-		opts.AppVersion = defaultAppVersion
+		opts.AppVersion = version.Version
 	}
 	if opts.Platform == "" {
 		opts.Platform = PlatformName(runtime.GOOS)
@@ -188,22 +190,22 @@ func New(opts Options) (*Node, error) {
 	}
 
 	n := &Node{
-		opts:          opts,
-		id:            id,
-		store:         store,
-		platform:      opts.Platform,
-		version:       opts.AppVersion,
-		peers:         map[string]*peerState{},
-		xfers:         map[string]*xferEntry{},
-		inbound:       map[string]*incomingRecord{},
-		pendingOffers: map[string]*offerHandle{},
-		inboundByConn: map[string]*serverConn{},
-		pairs:         map[string]*pairSession{},
-		queue:         make(chan *sendJob, sendQueueCapacity),
-		conns:         map[net.Conn]struct{}{},
-		connSem:       make(chan struct{}, maxIncomingConns),
-		partialDir:    partialDir,
-		listenHost:    opts.ListenHost,
+		opts:            opts,
+		id:              id,
+		store:           store,
+		platform:        opts.Platform,
+		version:         opts.AppVersion,
+		peers:           map[string]*peerState{},
+		xfers:           map[string]*xferEntry{},
+		inbound:         map[string]*incomingRecord{},
+		pendingOffers:   map[string]*offerHandle{},
+		inboundByConn:   map[string]*serverConn{},
+		pairs:           map[string]*pairSession{},
+		queue:           make(chan *sendJob, sendQueueCapacity),
+		conns:           map[net.Conn]struct{}{},
+		connSem:         make(chan struct{}, maxIncomingConns),
+		partialDir:      partialDir,
+		listenHost:      opts.ListenHost,
 		maintenanceWake: make(chan struct{}, 1),
 	}
 	n.ctx, n.cancel = context.WithCancel(context.Background())
@@ -226,6 +228,7 @@ func New(opts Options) (*Node, error) {
 		Logf:          opts.Logf,
 	})
 
+	n.loadHistory()
 	n.cleanupOldPartials()
 
 	n.wg.Add(1 + 1 + maxSendWorkers)
@@ -314,6 +317,7 @@ func (n *Node) Close() {
 			}
 		}
 		n.xmu.Unlock()
+		n.persistHistory()
 	})
 }
 

@@ -64,13 +64,13 @@ address `192.168.18.83`):
   file SHA-256 matched. The sparse source (zero pages served from APFS without disk read) makes
   this an optimistic upper bound, not a general disk-to-disk figure.
 
-## 3. Desktop application footprint (macOS, arm64 build)
+## 3. Desktop application footprint (macOS universal build, 0.2.0)
 
 | Metric | Measured | Method |
 | --- | --- | --- |
-| App bundle size | **11 MB** (`DragZone.app`, arm64; zipped release ≈ 4–5 MB) | `du -sh build/bin/DragZone.app` |
-| Windows executable size | **13.6 MB** (`DragZone.exe`, amd64, cross-compiled) | `ls -l build/bin/DragZone.exe` |
-| CLI binary | ≈ 10 MB per platform | `ls -l build/bin/dragzone-cli` |
+| App bundle size | **23 MB** on disk (`DragZone.app`, universal arm64 + x86_64); zipped release **9.4 MB** | `du -sh` extracted `release/DragZone-0.2.0-macos-universal.zip` |
+| Windows executable size | **13.8 MB** (`DragZone.exe`, amd64, cross-compiled; zipped release **5.2 MB**) | `ls -l build/bin/DragZone.exe`, `release/DragZone-0.2.0-windows-amd64.zip` |
+| CLI binary | ≈ 19.5 MB universal on macOS (zipped **10.7 MB**); ≈ 10 MB Windows | `lipo`-joined `dragzone-cli`, release zips |
 | Engine + QA ready | **0.13–0.17 s** after process start | 3 runs polling status |
 | Window on screen | **0.26–0.30 s** after process start | 3 runs polling CGWindowList |
 | App process RSS at engine-ready | 72 MB | `ps -o rss` |

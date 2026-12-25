@@ -15,3 +15,7 @@ coverage.*
 /tmp/
 *.log
 .DS_Store
+
+# Python bytecode (scripts/)
+__pycache__/
+*.pyc

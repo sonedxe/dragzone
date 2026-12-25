@@ -58,11 +58,11 @@ func main() {
 			},
 		},
 		Windows: &windows.Options{
-			Theme:                  windows.SystemDefault,
-			BackdropType:           windows.None,
-			WebviewIsTransparent:   false,
-			WindowIsTranslucent:    false,
-			DisableWindowIcon:      false,
+			Theme:                             windows.SystemDefault,
+			BackdropType:                      windows.None,
+			WebviewIsTransparent:              false,
+			WindowIsTranslucent:               false,
+			DisableWindowIcon:                 false,
 			DisableFramelessWindowDecorations: false,
 		},
 	})

@@ -18,7 +18,9 @@ import (
 type sendJob struct {
 	transferID string
 	peerID     string
-	path       string
+	path       string // original file, or folder to compress to ZIP
+	zipName    string // offered archive name when path is a folder
+	isDir      bool
 	ctx        context.Context
 }
 
@@ -56,9 +58,10 @@ func (n *Node) SendFiles(peerID string, paths []string) ([]string, error) {
 	}
 
 	type checked struct {
-		path string
-		name string
-		size int64
+		path  string
+		name  string
+		size  int64
+		isDir bool
 	}
 	files := make([]checked, 0, len(paths))
 	for _, raw := range paths {
@@ -74,10 +77,20 @@ func (n *Node) SendFiles(peerID string, paths []string) ([]string, error) {
 			return nil, fmt.Errorf("can't read %q: %v", filepath.Base(clean), err)
 		}
 		if st.IsDir() {
-			return nil, fmt.Errorf("folders can't be sent — drop individual files instead (%q)", filepath.Base(clean))
+			// Folders are compressed to a ZIP archive and sent as a normal file.
+			base := filepath.Base(clean)
+			if base == "" || base == "." || base == string(filepath.Separator) {
+				return nil, fmt.Errorf("%q can't be sent as a folder", clean)
+			}
+			name := folderZipName(base)
+			if verr := fsutil.ValidateOfferName(name); verr != nil {
+				return nil, fmt.Errorf("%q can't be sent: %v", base, verr)
+			}
+			files = append(files, checked{path: clean, name: name, isDir: true})
+			continue
 		}
 		if !st.Mode().IsRegular() {
-			return nil, fmt.Errorf("%q is not a regular file", filepath.Base(clean))
+			return nil, fmt.Errorf("%q is not a regular file or folder", filepath.Base(clean))
 		}
 		if st.Size() > proto.MaxTransferSize {
 			return nil, fmt.Errorf("%q is larger than the maximum supported size", filepath.Base(clean))
@@ -109,6 +122,10 @@ func (n *Node) SendFiles(peerID string, paths []string) ([]string, error) {
 			return ids, fmt.Errorf("cannot generate transfer ID: %w", err)
 		}
 		ctx, cancel := context.WithCancel(n.ctx)
+		detail := ""
+		if f.isDir {
+			detail = "Folder — compressing to ZIP"
+		}
 		t := Transfer{
 			ID:          id,
 			Direction:   "send",
@@ -118,9 +135,10 @@ func (n *Node) SendFiles(peerID string, paths []string) ([]string, error) {
 			FileName:    f.name,
 			Size:        f.size,
 			State:       StateQueued,
+			Detail:      detail,
 		}
 		n.addTransfer(t, f.path, cancel)
-		job := &sendJob{transferID: id, peerID: p.ID, path: f.path, ctx: ctx}
+		job := &sendJob{transferID: id, peerID: p.ID, path: f.path, zipName: f.name, isDir: f.isDir, ctx: ctx}
 		select {
 		case n.queue <- job:
 			ids = append(ids, id)
@@ -223,6 +241,7 @@ func (n *Node) updateTransfer(id string, force bool, fn func(t *Transfer)) bool 
 	prevState := e.t.State
 	prevBytes := e.t.Bytes
 	prevDetail := e.t.Detail
+	prevCode := e.t.ErrorCode
 	fn(&e.t)
 	t := &e.t
 
@@ -267,6 +286,10 @@ func (n *Node) updateTransfer(id string, force bool, fn func(t *Transfer)) bool 
 	n.xmu.Unlock()
 	if emit {
 		n.emit(Event{Type: EventTransfer, Data: out})
+		// Persist finished transfers so the Recent list survives restarts.
+		if IsTerminalState(out.State) && (out.State != prevState || out.Detail != prevDetail || out.ErrorCode != prevCode) {
+			n.persistHistory()
+		}
 	}
 	return emit
 }

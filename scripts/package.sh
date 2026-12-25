@@ -3,7 +3,7 @@
 # Run on macOS with Go, Wails v2, Xcode CLT and mingw-w64 installed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VERSION="$(sed -n 's/^const Version = "\(.*\)"/\1/p' internal/version/version.go)"
+VERSION="$(sed -n 's/^var Version = "\(.*\)"/\1/p' internal/version/version.go)"
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/dz-package.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 rm -rf release && mkdir -p release
@@ -39,8 +39,8 @@ Windows machine yet. See docs/testing.md in the repository.
 EOF
 
 echo "==> Packaging"
-( cd "$STAGE/mac" && zip -qry -X "$OLDPWD/release/DragZone-$VERSION-macos-arm64.zip" DragZone.app )
-( cd "$STAGE/cli-mac" && zip -qry -X "$OLDPWD/release/dragzone-cli-$VERSION-macos-arm64.zip" dragzone-cli )
+( cd "$STAGE/mac" && zip -qry -X "$OLDPWD/release/DragZone-$VERSION-macos-universal.zip" DragZone.app )
+( cd "$STAGE/cli-mac" && zip -qry -X "$OLDPWD/release/dragzone-cli-$VERSION-macos-universal.zip" dragzone-cli )
 ( cd "$STAGE/win" && zip -qry -X "$OLDPWD/release/DragZone-$VERSION-windows-amd64.zip" DragZone.exe README-WINDOWS.txt )
 ( cd "$STAGE/cli-win" && zip -qry -X "$OLDPWD/release/dragzone-cli-$VERSION-windows-amd64.zip" dragzone-cli.exe )
 

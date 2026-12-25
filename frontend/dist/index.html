@@ -55,6 +55,8 @@
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7.6V12l3 1.9" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.4" width="14" height="9.8" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.2 10.4V8a3.8 3.8 0 0 1 7.6 0v2.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
     <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M3.4 9.4a12.6 12.6 0 0 1 17.2 0M6.3 12.6a8.4 8.4 0 0 1 11.4 0M9.2 15.8a4.1 4.1 0 0 1 5.6 0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="12" cy="19" r="1.2" fill="currentColor"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4.6v10.6m0 0 4.4-4.4M12 15.2 7.6 10.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 15.6v2.1A2.3 2.3 0 0 0 6.8 20h10.4a2.3 2.3 0 0 0 2.3-2.3v-2.1" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.8 7h14.4M9.5 7V4.9h5V7m-7.6 0 .8 11.2A1.9 1.9 0 0 0 9.6 20h4.8a1.9 1.9 0 0 0 1.9-1.8L17.1 7M10.2 10.6v5.6m3.6-5.6v5.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   </svg>
 
   <div id="app" class="app">
@@ -66,6 +68,9 @@
       <button id="statusPill" class="status-pill" type="button" title="Copy this device's address">
         <span class="dot" id="statusDot"></span>
         <span id="statusText">Starting…</span>
+      </button>
+      <button id="updatePill" class="update-pill" type="button" hidden title="Update available">
+        <svg class="icon"><use href="#i-download"/></svg><span id="updatePillText">Update</span>
       </button>
       <div class="titlebar-spacer"></div>
       <button id="btnTroubleshoot" class="icon-btn" type="button" title="Troubleshooting &amp; diagnostics" aria-label="Troubleshooting and diagnostics">
@@ -122,10 +127,10 @@
       </aside>
 
       <section class="main-pane">
-        <div id="dropzone" class="dropzone dz-drop" aria-label="Drop files to send">
+        <div id="dropzone" class="dropzone dz-drop" aria-label="Drop files or folders to send">
           <div class="dz-icon"><svg class="icon"><use href="#i-upload"/></svg></div>
           <div class="dz-text">
-            <div class="dz-title" id="dzTitle">Drop files to send</div>
+            <div class="dz-title" id="dzTitle">Drop files or folders to send</div>
             <div class="dz-sub" id="dzSub">Looking for devices on your network…</div>
           </div>
           <div class="dz-actions">
@@ -147,6 +152,9 @@
           <div class="section-head">
             <h2>Recent</h2>
             <div class="grow"></div>
+            <button id="btnClearHistory" class="link-btn" type="button" title="Clear the transfer history" hidden>
+              <svg class="icon"><use href="#i-trash"/></svg><span>Clear</span>
+            </button>
             <button id="btnOpenFolder" class="link-btn" type="button">
               <svg class="icon"><use href="#i-folder"/></svg><span>Open download folder</span>
             </button>

@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -19,6 +19,8 @@ import (
 
 	"dragzone/internal/config"
 	"dragzone/internal/engine"
+	"dragzone/internal/sysopen"
+	"dragzone/internal/updater"
 	"dragzone/internal/version"
 )
 
@@ -30,16 +32,32 @@ type App struct {
 	node       *engine.Node
 	startupErr error
 	qaServer   *http.Server
+
+	updateMu    sync.Mutex
+	updateCache *updater.UpdateInfo
+}
+
+// UpdateProgress is emitted as the "update_progress" event during InstallUpdate.
+type UpdateProgress struct {
+	Phase    string `json:"phase"` // downloading | verifying | extracting | installing | restarting
+	Received int64  `json:"received,omitempty"`
+	Total    int64  `json:"total,omitempty"`
+	Percent  int    `json:"percent,omitempty"`
+	Message  string `json:"message,omitempty"`
 }
 
 // AppInfo is static runtime information for the About/Diagnostics views.
 type AppInfo struct {
-	Version    string `json:"version"`
-	Protocol   int    `json:"protocol"`
-	Platform   string `json:"platform"`
-	Arch       string `json:"arch"`
-	ConfigDir  string `json:"config_dir,omitempty"`
-	BuildType  string `json:"build_type,omitempty"`
+	Version   string `json:"version"`
+	Protocol  int    `json:"protocol"`
+	Platform  string `json:"platform"`
+	Arch      string `json:"arch"`
+	ConfigDir string `json:"config_dir,omitempty"`
+	BuildType string `json:"build_type,omitempty"`
+	// Universal is true for macOS builds containing both arm64 and x86_64.
+	Universal bool `json:"universal"`
+	// ReleaseNotes holds the bundled "What's new" text for the running version.
+	ReleaseNotes string `json:"release_notes,omitempty"`
 }
 
 // NewApp constructs the bound application object.
@@ -70,6 +88,14 @@ func (a *App) startup(ctx context.Context) {
 	a.mu.Lock()
 	a.node = node
 	a.mu.Unlock()
+
+	// Remove leftovers from an earlier in-app update (e.g. DragZone.exe.old)
+	// and stale update packages older than a day.
+	updater.CleanupLeftovers()
+	cleanupStaleUpdates(filepath.Join(node.Store().Dir(), "updates"))
+	if node.Store().Config().AutoCheckUpdates() {
+		go a.autoUpdateCheck()
+	}
 
 	if addr := strings.TrimSpace(os.Getenv("DRAGZONE_QA_CONTROL")); addr != "" {
 		a.startQAControl(addr)
@@ -127,10 +153,12 @@ func (a *App) GetState() (engine.State, error) {
 // AppInfo returns version and platform information.
 func (a *App) AppInfo() AppInfo {
 	info := AppInfo{
-		Version:  version.Version,
-		Protocol: version.ProtocolVersion,
-		Platform: engine.PlatformName(runtime.GOOS),
-		Arch:     runtime.GOARCH,
+		Version:      version.Version,
+		Protocol:     version.ProtocolVersion,
+		Platform:     engine.PlatformName(runtime.GOOS),
+		Arch:         runtime.GOARCH,
+		Universal:    universalBinary(),
+		ReleaseNotes: bundledReleaseNotes[version.Version],
 	}
 	if node := a.getNode(); node != nil {
 		info.ConfigDir = node.Status().ConfigDir
@@ -280,27 +308,17 @@ func (a *App) CopyText(text string) {
 	}
 }
 
-// ShowInFolder reveals a received file in Finder / Explorer / file manager.
+// ShowInFolder reveals a received file in Finder / Explorer / file manager,
+// selecting the file itself whenever the platform supports it (macOS Finder
+// and Windows Explorer). If the file is gone, its folder is opened and an
+// error explains that.
 func (a *App) ShowInFolder(path string) error {
-	if path == "" {
-		return errors.New("no file path")
-	}
-	if _, err := os.Stat(path); err != nil {
-		return fmt.Errorf("the file is no longer there: %v", err)
-	}
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = exec.Command("open", "-R", path)
-	case "windows":
-		cmd = exec.Command("explorer", "/select,"+filepath.Clean(path))
-	default:
-		cmd = exec.Command("xdg-open", filepath.Dir(path))
-	}
-	if err := cmd.Start(); err != nil {
+	if err := sysopen.Reveal(path); err != nil {
+		if errors.Is(err, sysopen.ErrNotFound) {
+			return errors.New("the file is no longer there — opened its folder instead")
+		}
 		return fmt.Errorf("couldn't open the file manager: %v", err)
 	}
-	go func() { _ = cmd.Wait() }()
 	return nil
 }
 
@@ -314,20 +332,205 @@ func (a *App) OpenDownloadFolder() error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("couldn't create %s: %v", dir, err)
 	}
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = exec.Command("open", dir)
-	case "windows":
-		cmd = exec.Command("explorer", filepath.Clean(dir))
-	default:
-		cmd = exec.Command("xdg-open", dir)
-	}
-	if err := cmd.Start(); err != nil {
+	if err := sysopen.OpenDir(dir); err != nil {
 		return fmt.Errorf("couldn't open the folder: %v", err)
 	}
-	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+// cleanupStaleUpdates removes downloaded update packages and helper scripts
+// left behind by older or interrupted updates. Recent files are left alone
+// because the relaunch helper may still be running right after a restart.
+func cleanupStaleUpdates(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-24 * time.Hour)
+	for _, ent := range entries {
+		info, ierr := ent.Info()
+		if ierr != nil || info.ModTime().After(cutoff) {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(dir, ent.Name()))
+	}
+}
+
+// ClearHistory removes finished transfers from the Recent list and deletes
+// the persisted history file. Active transfers are not affected.
+func (a *App) ClearHistory() error {
+	node, err := a.nodeOrErr()
+	if err != nil {
+		return err
+	}
+	return node.ClearHistory()
+}
+
+// ---- In-app updates (GitHub Releases as the update feed) ----
+
+func (a *App) updateClient() *updater.Client {
+	c := updater.NewClient()
+	c.HTTP = &http.Client{Timeout: 20 * time.Second}
+	if base := strings.TrimSpace(os.Getenv("DRAGZONE_UPDATE_API")); base != "" {
+		// QA/self-hosted feed override (e.g. http://127.0.0.1:8080).
+		c.APIBase = base
+		c.AllowInsecure = true
+	}
+	if repo := strings.TrimSpace(os.Getenv("DRAGZONE_UPDATE_REPO")); repo != "" {
+		c.Repo = repo
+	}
+	return c
+}
+
+func (a *App) emitUpdateProgress(p UpdateProgress) {
+	if a.ctx != nil {
+		wailsruntime.EventsEmit(a.ctx, "update_progress", p)
+	}
+}
+
+// checkUpdateFresh queries the release feed and annotates the result with
+// whether this running copy can be replaced in place.
+func (a *App) checkUpdateFresh(ctx context.Context) (updater.UpdateInfo, error) {
+	c := a.updateClient()
+	platform := engine.PlatformName(runtime.GOOS)
+	info, err := c.Check(ctx, version.Version, platform, runtime.GOARCH)
+	if err != nil {
+		return updater.UpdateInfo{}, err
+	}
+	if info.Available && info.CanInstall {
+		if ierr := updater.InstallabilityCheck(); ierr != nil {
+			info.CanInstall = false
+			info.Reason = ierr.Error()
+		}
+	}
+	if info.Available && info.CanInstall {
+		// Keep the download location only in the server-side cache.
+	}
+	a.updateMu.Lock()
+	cp := *info
+	a.updateCache = &cp
+	a.updateMu.Unlock()
+	return *info, nil
+}
+
+// GetCachedUpdate returns the most recent update check result, if any.
+func (a *App) GetCachedUpdate() *updater.UpdateInfo {
+	a.updateMu.Lock()
+	defer a.updateMu.Unlock()
+	if a.updateCache == nil {
+		return nil
+	}
+	cp := *a.updateCache
+	return &cp
+}
+
+func (a *App) autoUpdateCheck() {
+	select {
+	case <-time.After(2500 * time.Millisecond):
+	case <-a.ctx.Done():
+		return
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
+	defer cancel()
+	info, err := a.checkUpdateFresh(ctx)
+	if err != nil {
+		return // silent when offline or GitHub is unreachable
+	}
+	// Emitted for both outcomes: UI shows either the update pill (available)
+	// or the up-to-date state and current release notes in Settings.
+	wailsruntime.EventsEmit(a.ctx, "update_available", info)
+}
+
+// CheckForUpdate asks GitHub Releases whether a newer version is available.
+// It is used by the manual "Check for updates" action and by QA scripts.
+func (a *App) CheckForUpdate() (updater.UpdateInfo, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	info, err := a.checkUpdateFresh(ctx)
+	if err != nil {
+		return updater.UpdateInfo{}, err
+	}
+	if a.ctx != nil {
+		wailsruntime.EventsEmit(a.ctx, "update_available", info)
+	}
+	return info, nil
+}
+
+// InstallUpdate downloads the latest release, verifies its SHA-256 against the
+// release's SHA256SUMS.txt, installs it and restarts DragZone. Progress is
+// reported through "update_progress" events.
+func (a *App) InstallUpdate() error {
+	node, err := a.nodeOrErr()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
+	defer cancel()
+	info, err := a.checkUpdateFresh(ctx)
+	if err != nil {
+		return err
+	}
+	if !info.Available {
+		return updater.ErrNoUpdate
+	}
+	if !info.CanInstall {
+		if info.Reason != "" {
+			return errors.New(info.Reason)
+		}
+		return errors.New("updates can't be installed automatically on this copy of DragZone")
+	}
+	workDir := filepath.Join(node.Store().Dir(), "updates")
+	if err := os.MkdirAll(workDir, 0o700); err != nil {
+		return err
+	}
+	a.emitUpdateProgress(UpdateProgress{Phase: "downloading", Total: info.AssetSize})
+	lastEmit := time.Time{}
+	zipPath, err := a.updateClient().DownloadAndVerify(ctx, &info, workDir, func(received, total int64) {
+		now := time.Now()
+		if now.Sub(lastEmit) < 150*time.Millisecond && received != total {
+			return
+		}
+		lastEmit = now
+		pct := 0
+		if total > 0 {
+			pct = int(received * 100 / total)
+		}
+		a.emitUpdateProgress(UpdateProgress{Phase: "downloading", Received: received, Total: total, Percent: pct})
+	})
+	if err != nil {
+		return err
+	}
+	a.emitUpdateProgress(UpdateProgress{Phase: "verifying"})
+	if err := updater.Apply(&info, zipPath, workDir, func(phase string) {
+		a.emitUpdateProgress(UpdateProgress{Phase: phase})
+	}); err != nil {
+		return err
+	}
+	// The package has been extracted (and on macOS handed to the swap helper);
+	// the zip itself is no longer needed.
+	_ = os.Remove(zipPath)
+	// The platform helper now waits for this process to exit, swaps the app
+	// and relaunches it. Give the UI a moment to show "Restarting…", then quit.
+	go func() {
+		time.Sleep(700 * time.Millisecond)
+		if a.ctx != nil {
+			wailsruntime.Quit(a.ctx)
+		}
+	}()
+	return nil
+}
+
+// OpenReleasePage opens the (validated) GitHub release page in the browser.
+func (a *App) OpenReleasePage(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Host, "github.com") {
+		return errors.New("unsupported link")
+	}
+	p := strings.TrimRight(u.Path, "/")
+	if p != "/sonedxe/dragzone" && !strings.HasPrefix(p, "/sonedxe/dragzone/") {
+		return errors.New("unsupported link")
+	}
+	return sysopen.OpenURL(u.String())
 }
 
 // Quit closes the application.
@@ -397,6 +600,8 @@ func (a *App) handleQA(w http.ResponseWriter, r *http.Request) {
 	switch req.Method {
 	case "state":
 		write(true, node.GetState(), nil)
+	case "app_info":
+		write(true, a.AppInfo(), nil)
 	case "peers":
 		write(true, node.Peers(), nil)
 	case "connect":
@@ -433,6 +638,16 @@ func (a *App) handleQA(w http.ResponseWriter, r *http.Request) {
 		write(true, nil, node.RemovePeer(req.Peer))
 	case "refresh":
 		write(true, node.RefreshPeers(), nil)
+	case "clear_history":
+		write(true, nil, node.ClearHistory())
+	case "check_update":
+		info, uerr := a.CheckForUpdate()
+		write(uerr == nil, info, uerr)
+	case "update_info":
+		write(true, a.GetCachedUpdate(), nil)
+	case "install_update":
+		uerr := a.InstallUpdate()
+		write(uerr == nil, nil, uerr)
 	case "quit":
 		write(true, nil, nil)
 		go func() {

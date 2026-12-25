@@ -18,6 +18,19 @@ wire protocol (`DZP/1`) designed to be reused by future mobile clients.
 > [latest GitHub release](https://github.com/sonedxe/dragzone/releases/latest) (attached zips +
 > `SHA256SUMS.txt`). Release notes: [CHANGELOG.md](CHANGELOG.md).
 
+### New in 0.2.0
+
+- **History is saved** on your device and restored when you reopen DragZone (with a **Clear**
+  button to wipe it).
+- **One-click updates**: DragZone shows a subtle *Update vX.Y.Z* pill in the title bar; the
+  dialog shows your installed version → the new version, the release notes and size, then
+  downloads, verifies (SHA-256 + code signature on macOS) and restarts itself.
+- **Drop folders**: they are compressed to a `<Folder>.zip` archive automatically and sent like
+  any other file, with compression progress.
+- **Universal macOS build**: runs natively on Apple Silicon and Intel Macs.
+- **Fixed**: *Show* in Recent now selects the exact file in Windows Explorer (previously it only
+  opened Documents on some systems).
+
 | Dark | Light |
 | --- | --- |
 | ![Main window, verified peer ready](docs/screenshots/04-verified-ready.png) | ![Light theme](docs/screenshots/10-light-theme.png) |
@@ -26,7 +39,13 @@ wire protocol (`DZP/1`) designed to be reused by future mobile clients.
 | --- | --- |
 | ![Incoming file request](docs/screenshots/02-incoming-offer-unverified.png) | ![Transfer in progress](docs/screenshots/07-transfer-in-progress.png) |
 
-More screenshots: [pairing code](docs/screenshots/03-pairing-code.png),
+| One-click update | About, notes & version |
+| --- | --- |
+| ![Software update dialog](docs/screenshots/14-update-dialog.png) | ![Settings: About & updates](docs/screenshots/16-settings-about.png) |
+
+More screenshots: [update pill in the title bar](docs/screenshots/13-update-pill.png),
+[downloading an update](docs/screenshots/15-update-downloading.png),
+[pairing code](docs/screenshots/03-pairing-code.png),
 [settings](docs/screenshots/05-settings.png),
 [troubleshooting](docs/screenshots/06-troubleshooting.png),
 [delivered toast](docs/screenshots/08-delivered-toast.png),
@@ -46,9 +65,11 @@ More screenshots: [pairing code](docs/screenshots/03-pairing-code.png),
    - **Checking…** / **Connection refused / No response** — not reachable right now.
    The header pill shows whether *this* device is **Ready to receive**; click it (or the address
    chip) to copy this device's address for manual connections.
-3. Select a device (click it) and drop files onto the drop zone — or drop files directly onto the
-   device card you want, or click **Browse files**. Drag-and-drop passes the real file paths from
-   Finder/Explorer; files are streamed, never loaded into memory.
+3. Select a device (click it) and drop files **or folders** onto the drop zone — or drop them
+   directly onto the device card you want, or click **Browse files** for files. Drag-and-drop
+   passes the real file paths from Finder/Explorer; files are streamed, never loaded into memory.
+   A dropped folder is compressed to `<Folder>.zip` on the fly (progress is shown) and the archive
+   is sent like any other file.
 4. The receiving computer shows an **Incoming file** request with sender, filename, size, file
    type, destination and safety information:
    - **Verified device** (green) — this device's key was confirmed via pairing.
@@ -61,7 +82,12 @@ More screenshots: [pairing code](docs/screenshots/03-pairing-code.png),
    Settings). Existing files are **never overwritten** — conflicts become `report (1).pdf`,
    `report (2).pdf`, … Partial/failed downloads never appear in the destination folder.
 7. Both sides get a clear notification: success, declined, cancelled, interrupted or failed,
-   plus a session history with **Show** (reveal in Finder/Explorer) and **Retry**.
+   plus a transfer history with **Show** (reveals and selects the file in Finder/Explorer, or
+   opens its folder if the file was moved) and **Retry**. History is saved locally and restored
+   after restarts; **Clear** removes finished entries.
+8. When a newer release is published on GitHub, a small **Update vX.Y.Z** pill appears next to
+   the status pill. Click it to see your version, the new version, size and release notes, and
+   update in one click — DragZone downloads, verifies and restarts itself.
 
 ### Verifying a device (pairing)
 
@@ -73,6 +99,24 @@ If the codes differ, cancel — someone may be impersonating the device.
 
 Optional: **Auto-accept from verified devices** (Settings, off by default) skips the accept prompt
 only for devices you have verified. Unverified devices always ask.
+
+### History, version info and updates
+
+- **Recent** keeps finished transfers (metadata only, no file contents) in
+  `<ConfigDir>/history.json` with `0600` permissions — on macOS
+  `~/Library/Application Support/DragZone/history.json`, on Windows `%AppData%\DragZone\history.json`.
+  Outgoing entries keep the source path so **Retry** still works after a restart. **Clear**
+  empties the list and the file; active transfers are unaffected.
+- **Settings → About & updates** shows the app version, protocol (`DZP/1`), platform and
+  architecture (for example `macOS · Apple Silicon (arm64) · Universal`), a *What's new in
+  vX.Y.Z* panel, a *Check for updates* button and the automatic-check switch.
+- **Updates** use GitHub Releases as the feed (`sonedxe/dragzone`). The package is selected for
+  your platform (macOS prefers the universal build, with arm64/amd64 fallbacks), checked against
+  the release's `SHA256SUMS.txt` (and the API digest when present), unpacked with path/size
+  safety checks, and on macOS verified with `codesign --verify --deep --strict` before the bundle
+  is swapped. If DragZone runs from a read-only folder or a Gatekeeper-translocated location, the
+  dialog explains that and offers the release page instead. Details and the release checklist:
+  [docs/releasing.md](docs/releasing.md).
 
 ### When devices can't find each other
 
@@ -98,9 +142,11 @@ See [docs/testing.md](docs/testing.md) for exactly what was verified and what wa
 
 ### macOS (built and verified here: Apple Silicon, macOS 26.5)
 
-Release artifact: `release/DragZone-0.1.0-macos-arm64.zip` (or the asset on the GitHub release page)
+Release artifact: `release/DragZone-0.2.0-macos-universal.zip` (Apple Silicon **and** Intel in one
+bundle; or the matching asset on the GitHub release page)
 
-1. Unzip, move **DragZone.app** to `/Applications` (or anywhere you like).
+1. Unzip, move **DragZone.app** to `/Applications` (or anywhere you like — updates install in
+   place, so a folder you own such as `/Applications` is recommended).
 2. First launch: because the app is ad-hoc signed (not notarized with an Apple Developer ID),
    Gatekeeper will block a normal double-click. Open **System Settings → Privacy & Security** and
    click **Open Anyway** for DragZone (or right-click the app → **Open**).
@@ -108,15 +154,16 @@ Release artifact: `release/DragZone-0.1.0-macos-arm64.zip` (or the asset on the 
    networks, and accept incoming connections (firewall).
 4. Open DragZone on the second computer and follow [How it works](#how-it-works).
 
-Requirements: macOS 11+ (Apple Silicon for this artifact; Intel can be built from source with
-`wails build -platform darwin/amd64`). First launch creates its identity and settings in
-`~/Library/Application Support/DragZone/`.
+Requirements: macOS 11+ on Apple Silicon or Intel (universal binary). First launch creates its
+identity, settings and history in `~/Library/Application Support/DragZone/`.
 
 ### Windows (cross-compiled from macOS; **not yet run on a Windows machine**)
 
-Release artifact: `release/DragZone-0.1.0-windows-amd64.zip`
+Release artifact: `release/DragZone-0.2.0-windows-amd64.zip`
 
-1. Unzip `DragZone.exe` and run it (portable, no installer required).
+1. Unzip `DragZone.exe` into a folder you own (for example `%LOCALAPPDATA%\Programs\DragZone`)
+   and run it — portable, no installer required. Put it in a writable folder so one-click updates
+   can replace the executable.
 2. Windows 10/11 ships Microsoft Edge WebView2 Runtime (required to render the UI).
 3. If Windows Defender SmartScreen warns about an unrecognized app (the binary is not code-signed),
    choose **More info → Run anyway**.
@@ -128,8 +175,11 @@ Release artifact: `release/DragZone-0.1.0-windows-amd64.zip`
 
 > **Honest status:** the Windows `.exe` is produced by cross-compiling the same Go engine and UI
 > tested on macOS, and Windows-specific code paths (Known Folder lookup, `MoveFileEx` no-overwrite
-> finalization, UDP socket options, Win32 window options, Wails WebView2 backend) compile cleanly.
-> The artifact has **not** been executed on Windows hardware in this environment. See
+> finalization, UDP socket options, Win32 window options, Wails WebView2 backend, `explorer
+> /select,"<path>"` reveal, Windows self-update swap) compile cleanly. A user smoke test of v0.1.0
+> on Windows reported LAN transfers working and identified the “Show” issue fixed in 0.2.0; the
+> 0.2.0 Windows build, its updater, and the folder→ZIP flow have **not** been re-executed on
+> Windows hardware by the maintainer in this environment. See
 > [docs/testing.md](docs/testing.md#not-verified).
 
 ### Command-line node (optional, for scripting and testing)
@@ -165,13 +215,26 @@ dragzone-cli run --name "Lab Mac" --download-dir ~/Downloads/DragZone --policy a
 - **Resume:** partial files carry metadata (sender, size, SHA-256, name); resuming re-hashes the
   existing prefix and the final full-file SHA-256 must still match, otherwise the partial is
   discarded and the transfer fails.
+- **Folders:** a dropped folder is read locally to build a ZIP in the OS temp directory (symlinked
+  directories and special files are skipped, limits 100,000 items / 512 GiB); the archive is
+  deleted when the transfer ends. The ZIP is sent as an ordinary opaque file.
 - **Limits:** 1 TiB per file, 64 KiB control frames, 256 KiB chunks, 16 MiB flow-control window,
   256 KiB/socket write deadlines, 45 s stall timeout, 8 pending offers, 2 active incoming
   transfers, 2 concurrent send workers, 64 concurrent connections, 64 queued sends, 32 files per
   drop.
-- **Privacy:** no telemetry, no external HTTP requests, no cloud, no accounts, no database.
-  Content Security Policy restricts the UI to bundled assets; Wails' fraudulent-site detection
-  (which contacts Google/Apple) is disabled.
+- **Local history:** finished transfers are stored as metadata only in `<ConfigDir>/history.json`
+  (0600, same user-only folder as keys and settings) so Recent survives restarts; **Clear** or
+  deleting the file removes it. No file contents are stored there.
+- **Updates:** the only external request DragZone makes is the update check against GitHub
+  Releases (`api.github.com/repos/sonedxe/dragzone/releases/latest`), which can be switched off
+  in Settings. Update packages are downloaded from `github.com` only, verified against the
+  release's `SHA256SUMS.txt` (plus the API digest when present) and, on macOS, against their code
+  signature before installation. An update without a checksum manifest is never installed
+  automatically. Trust anchor: the GitHub repository/release account — see
+  [docs/security.md](docs/security.md) §3.8.
+- **Privacy:** no telemetry, no analytics, no cloud storage, no accounts, no database, no other
+  external network calls. Content Security Policy restricts the UI to bundled assets; Wails'
+  fraudulent-site detection (which contacts Google/Apple) is disabled.
 - **Known limits:** receiving is not virus-scanned; LAN flooding/DoS from a hostile local device
   is only bounded, not eliminated; TLS 1.3 metadata (that a transfer happens) is visible to the
   network. Full threat model: [docs/security.md](docs/security.md).
@@ -184,15 +247,16 @@ dragzone-cli run --name "Lab Mac" --download-dir ~/Downloads/DragZone --policy a
 ┌──────────────────────────── DragZone.app / DragZone.exe ───────────────────────────┐
 │  UI (vanilla HTML/CSS/JS in system webview: WKWebView / WebView2, no Node runtime) │
 │      │ bound Go methods (Wails)              ▲ events (peers, transfer, offer…)   │
-│  app.go (Wails bridge: dialogs, clipboard, file drop paths, QA-only control)       │
+│  app.go (Wails bridge: dialogs, clipboard, file drop paths, updates, QA control)   │
 │      │                                                                             │
 │  internal/engine  (UI-agnostic, reusable by CLI and future mobile clients)         │
 │   ├─ Node: lifecycle, peer table & probing, transfer store, settings               │
 │   ├─ sender / receiver state machines, resume, flow control, limits                │
+│   ├─ history: persisted finished transfers (history.json)  ├─ zipdir: folder→ZIP   │
 │   ├─ pairing (SAS) & trust store       ├─ server (incoming connections)            │
 │   └─ Conn: TLS 1.3 mutual auth + hello                                             │
-│  internal/proto (DZP/1 framing & validation)  internal/discovery (mDNS + UDP)      │
-│  internal/identity (Ed25519)  internal/fsutil  internal/config                     │
+│  internal/proto (DZP/1)  internal/discovery (mDNS + UDP)  internal/updater         │
+│  internal/identity (Ed25519)  internal/fsutil  internal/config  internal/sysopen   │
 └────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -204,7 +268,20 @@ dragzone-cli run --name "Lab Mac" --download-dir ~/Downloads/DragZone --policy a
   QUIC/WebRTC/custom transport — rationale and alternatives in
   [docs/architecture.md](docs/architecture.md#decisions-and-alternatives).
 - **Protocol spec:** [docs/protocol.md](docs/protocol.md).
+- **Updates:** GitHub Releases is the update feed; packages are SHA-256 verified before install
+  and swapped by a small platform helper — see [docs/releasing.md](docs/releasing.md).
 - **Measurements:** [docs/benchmarks.md](docs/benchmarks.md).
+
+---
+
+## Versioning
+
+DragZone follows [Semantic Versioning 2.0.0](https://semver.org/): `PATCH` releases (0.2.x) are
+backwards-compatible fixes; `MINOR` releases (0.x) add backwards-compatible functionality; during
+`0.y.z` initial development a minor bump may still include breaking changes. The wire protocol is
+versioned separately (`DZP/1`) and the app negotiates it independently of the app version. Full
+policy, the list of files that must be bumped, and the release/update-feed contract are in
+[docs/releasing.md](docs/releasing.md).
 
 ---
 
@@ -217,18 +294,24 @@ Prerequisites (macOS; verified):
 - For the Windows cross-build: `brew install mingw-w64`
 
 ```sh
-# macOS app (production build, embeds frontend/dist)
+# macOS universal app (Apple Silicon + Intel, embeds frontend/dist) + universal CLI
 export PATH="$(go env GOPATH)/bin:$PATH"
-wails build -s -skipbindings -trimpath          # -> build/bin/DragZone.app (ad-hoc signed)
-
-# headless CLI
-go build -o build/bin/dragzone-cli ./cmd/dragzone-cli
+./scripts/build_macos.sh
+#   = wails build -platform darwin/universal -s -skipbindings -clean -trimpath
+#   + lipo-joined build/bin/dragzone-cli   -> build/bin/DragZone.app (ad-hoc signed)
 
 # Windows x64 executable, cross-compiled from macOS
-CGO_ENABLED=1 GOOS=windows GOARCH=amd64 \
-  CC=x86_64-w64-mingw32-gcc CXX=x86_64-w64-mingw32-g++ \
-  wails build -platform windows/amd64 -s -skipbindings -clean -trimpath
-# -> build/bin/DragZone.exe
+./scripts/build_windows.sh
+#   = CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=x86_64-w64-mingw32-gcc \
+#     CXX=x86_64-w64-mingw32-g++ wails build -platform windows/amd64 -s -skipbindings -clean -trimpath
+#   -> build/bin/DragZone.exe + build/bin/dragzone-cli.exe
+
+# everything + release zips + SHA256SUMS.txt
+./scripts/package.sh
+
+# optional QA build with a different version (used by the updater E2E test)
+wails build -platform darwin/universal -s -skipbindings -trimpath \
+  -ldflags "-X dragzone/internal/version.Version=0.2.1"
 ```
 
 `scripts/build_macos.sh`, `scripts/build_windows.sh` and `scripts/package.sh` wrap these steps and
@@ -241,32 +324,47 @@ generated JS bindings because the UI calls the runtime's `window.go.main.App.*` 
 ### Tests and QA
 
 ```sh
-go test -race ./...                    # unit + integration + fault injection (~45 s)
+go test -race ./...                    # 105 tests: unit + integration + fault injection + updater
 go test ./internal/engine -run '^$' -bench . -benchmem -benchtime=1x   # benchmarks
 python3 scripts/e2e_cli.py             # two real CLI processes: discovery, transfers, decline, cancel, pairing
-python3 scripts/e2e_gui.py             # real DragZone.app + CLI: 7 end-to-end scenarios (loopback)
+python3 scripts/e2e_gui.py             # real DragZone.app + CLI: 9 scenarios incl. history restart + folder→ZIP
+python3 scripts/e2e_update_macos.py    # real self-update against a local fake 0.99.0 release feed
 python3 scripts/bench_cli.py 1024 --random --rounds=2   # two-process throughput + peak RSS
+
+# Run the full E2E on the Intel (x86_64) slice under Rosetta 2:
+printf '#!/bin/sh\nexec arch -x86_64 "%s/build/bin/DragZone.app/Contents/MacOS/DragZone" "$@"\n' "$PWD" > /tmp/dz-app-x86.sh
+printf '#!/bin/sh\nexec arch -x86_64 "%s/build/bin/dragzone-cli" "$@"\n' "$PWD" > /tmp/dz-cli-x86.sh
+chmod +x /tmp/dz-app-x86.sh /tmp/dz-cli-x86.sh
+DRAGZONE_APP=/tmp/dz-app-x86.sh DRAGZONE_CLI=/tmp/dz-cli-x86.sh python3 scripts/e2e_gui.py
 ```
 
 Test coverage, fault-injection scenarios, manual UI verification and the list of **unverified**
 items (Windows runtime, real macOS⇄Windows hardware, real Wi-Fi conditions) are documented in
 [docs/testing.md](docs/testing.md). Screenshots in `docs/screenshots/` were captured from the real
-running `.app` during those sessions.
+running `.app` during those sessions, except `16-settings-about.png`, which is a headless-Chromium
+render of the same frontend with sample data (captured while the test screen was locked).
 
 ---
 
 ## Repository layout
 
 ```
-main.go, app.go, wails.json   Desktop shell (Wails) + bound methods + QA-only control endpoint
+main.go, app.go, wails.json   Desktop shell (Wails) + bound methods (incl. updates/history) + QA endpoint
+app_arch_darwin.go / _other   Universal-binary detection (lipo) for the About panel
+release_notes.go              Bundled "What's new in this version" text shown in Settings
 frontend/dist/                Static UI: index.html, styles.css, app.js (no build step)
-internal/                     Engine packages (engine, proto, discovery, identity, fsutil, config, version)
+internal/                     Engine + support packages:
+  engine/                     Node, peers/probing, transfers, resume, history, folder→ZIP, pairing
+  proto/ discovery/ identity/ fsutil/ config/   DZP/1, mDNS+UDP, Ed25519, safe filesystem, settings
+  updater/                    GitHub Releases check, verified download, macOS/Windows apply logic
+  sysopen/                    Reveal file / open folder / open URL per platform (Windows /select fix)
+  version/                    Version variable (overridable with -ldflags)
 cmd/dragzone-cli/             Headless node (JSON lines on stdin/stdout)
-scripts/                      e2e_cli.py, e2e_gui.py, bench_cli.py, build_macos.sh,
-                              build_windows.sh, package.sh
+scripts/                      e2e_cli.py, e2e_gui.py, e2e_update_macos.py, bench_cli.py,
+                              build_macos.sh, build_windows.sh, package.sh
 .github/workflows/ci.yml      CI: vet, race tests (-short), CLI builds
 build/                        App icon, macOS Info.plist, Windows resources
-docs/                         architecture, protocol, security, testing, benchmarks, screenshots
+docs/                         architecture, protocol, security, testing, benchmarks, releasing, screenshots
 release/                      Built artifacts + SHA256SUMS (also attached to the GitHub release)
 CHANGELOG.md, SECURITY.md     Release notes and vulnerability-disclosure policy
 STATUS.md                     Engineering status / resume point
@@ -276,15 +374,23 @@ STATUS.md                     Engineering status / resume point
 
 - **LAN-first:** no internet connectivity, NAT traversal, or relay. Networks that block
   device-to-device traffic cannot be traversed without additional infrastructure (by design).
-- **Windows runtime behavior is unverified** (compiled, not executed here); real macOS⇄Windows
-  transfers over a physical LAN remain to be validated on actual hardware.
+- **Windows runtime behavior is unverified by the maintainer** (compiled, not executed here);
+  v0.1.0 was smoke-tested by a user on Windows (LAN transfers worked; “Show” fix and the 0.2.0
+  features — updater, folder→ZIP, history — still need confirmation there). Real
+  macOS⇄Windows transfers over physical LAN hardware remain to be formally validated.
 - No mobile apps yet; the engine and protocol are structured for reuse, and the CLI is a compact
   reference client.
-- No virus scanning, code signing/notarization, auto-update, or persistent history (history is
-  session-only; only settings and trusted devices are stored).
-- macOS artifact is arm64; Intel Macs and Windows ARM64 need their own builds.
+- No virus scanning; received ZIP archives from dropped folders are not auto-extracted.
+- The prebuilt macOS app is ad-hoc signed (not Developer-ID signed/notarized), so first launch
+  still requires *Open Anyway*; updates after 0.2.0 install in one click.
+- Windows ARM64 and Linux desktop builds are not produced (Linux CLI compiles).
+- Update trust anchor is the GitHub repository/release account: whoever can publish releases can
+  publish installable updates (mitigated by SHA-256 verification against release checksums and,
+  on macOS, code-signature verification; code signing on Windows is a future improvement).
 - The UI runs in the system webview, so idle memory includes WebKit's helper processes
   (≈210 MB total on macOS; the Go process itself is ≈110 MB). The CLI node uses ≈20 MB.
+- A dropped folder is copied into a temporary ZIP (needs free space roughly equal to the
+  compressed archive) before sending; archives are not resumed mid-compression (retry re-zips).
 
 ## License
 

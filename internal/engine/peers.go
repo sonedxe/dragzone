@@ -41,12 +41,12 @@ type peerState struct {
 }
 
 type peerProbeResult struct {
-	id        string
-	address   string
-	ok        bool
-	latency   time.Duration
-	hello     HelloInfo
-	err       error
+	id      string
+	address string
+	ok      bool
+	latency time.Duration
+	hello   HelloInfo
+	err     error
 }
 
 // onDiscovered merges a discovery sighting into the peer table. Called from

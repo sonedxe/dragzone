@@ -24,20 +24,21 @@ type harness struct {
 	cfgDir string
 	dl     string
 
-	mu          sync.Mutex
-	peers       map[string]Peer
-	transfers   map[string]Transfer
-	history     map[string][]string
-	xferOrder   []string
-	offers      map[string]OfferView
-	prompts     map[string]PairPrompt
-	pairResults []PairResult
-	trusted     []config.TrustedPeer
-	cfg          config.Config
-	status       Status
-	eventCount   int
-	offerEvents  int
-	opts         harnessOpts
+	mu             sync.Mutex
+	peers          map[string]Peer
+	transfers      map[string]Transfer
+	history        map[string][]string
+	xferOrder      []string
+	offers         map[string]OfferView
+	prompts        map[string]PairPrompt
+	pairResults    []PairResult
+	trusted        []config.TrustedPeer
+	cfg            config.Config
+	status         Status
+	eventCount     int
+	offerEvents    int
+	historyCleared int
+	opts           harnessOpts
 }
 
 func freeTCPPort(t *testing.T) int {
@@ -204,6 +205,8 @@ func (h *harness) onEvent(ev Event) {
 		h.trusted = ev.Data.([]config.TrustedPeer)
 	case EventConfig:
 		h.cfg = ev.Data.(config.Config)
+	case EventHistoryCleared:
+		h.historyCleared++
 	case EventStatus:
 		h.status = ev.Data.(Status)
 	}

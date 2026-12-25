@@ -23,11 +23,11 @@ type tcpProxy struct {
 	ln     net.Listener
 	target string
 
-	mu       sync.Mutex
-	conns    int
-	closed   bool
-	active   map[net.Conn]struct{}
-	rules    func(connIndex int) proxyConnRule
+	mu        sync.Mutex
+	conns     int
+	closed    bool
+	active    map[net.Conn]struct{}
+	rules     func(connIndex int) proxyConnRule
 	paused    bool
 	upBytes   int64
 	downBytes int64

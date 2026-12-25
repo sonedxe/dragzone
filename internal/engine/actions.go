@@ -18,6 +18,7 @@ type SettingsPatch struct {
 	DownloadDir       *string `json:"download_dir,omitempty"`
 	AutoAcceptTrusted *bool   `json:"auto_accept_trusted,omitempty"`
 	Appearance        *string `json:"appearance,omitempty"`
+	CheckForUpdates   *bool   `json:"check_for_updates,omitempty"`
 }
 
 // UpdateSettings validates and persists settings, applying them to the
@@ -37,6 +38,9 @@ func (n *Node) UpdateSettings(patch SettingsPatch) (config.Config, error) {
 	}
 	if patch.Appearance != nil {
 		next.Appearance = *patch.Appearance
+	}
+	if patch.CheckForUpdates != nil {
+		next.CheckForUpdates = config.BoolPtr(*patch.CheckForUpdates)
 	}
 	prepared, err := config.Prepare(next)
 	if err != nil {

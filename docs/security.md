@@ -10,7 +10,10 @@ and—importantly—what it does not protect against.
   integrity and authenticity of both.
 - **Local files and folders** of the receiving user — must not be overwritten, read, executed or
   written outside the chosen download folder because of a malicious sender.
-- **Device identity keys** and the **trust list** — must not leak or be silently replaced.
+- **Device identity keys**, the **trust list** and the **local transfer history** — must not leak,
+  be silently replaced, or be tampered with.
+- **Update packages and installed binaries** — must be authentic and unmodified before the app
+  replaces itself.
 - **Availability** of the app and the device (bounded resource usage).
 
 ## 2. Adversaries considered
@@ -24,6 +27,8 @@ and—importantly—what it does not protect against.
 | A5 | Another local user/process on the same machine | Can read world-readable files; can connect to `127.0.0.1` services; cannot read 0600 files of the user or escalate. |
 | A6 | Network-level denial of service | Floods discovery ports or connection attempts. |
 | A7 | User error / social engineering | Accepting a file from an unverified device, confirming a pairing code without comparing. |
+| A8 | Network attacker on the update path | Can intercept or alter update downloads/API responses (e.g., hostile network without TLS failures). |
+| A9 | Abusive release feed | Someone able to publish to the configured repo/feed, or a compromised release account, publishes a malicious "update". |
 
 Out of scope: a compromised OS or user account, malware already running with the user's
 privileges, a malicious app that tricks the user into granting accessibility, and internet-scale
@@ -144,6 +149,60 @@ include an “intruder cancels someone else's transfer” case that must be igno
 - The app never changes firewall, sharing, or network settings and never asks for admin rights.
 - Unencrypted metadata visible to the LAN: mDNS/UDP announcements (device name, platform, version,
   app-level device ID, TCP port), and the fact of TCP connections to port 47833.
+- **Persistent history (0.2.0):** finished transfers are stored as metadata only in
+  `<ConfigDir>/history.json` (0600, same user-only folder as the identity key): direction, peer
+  ID/name/trust flag, filename, saved name and path (incoming only), size, SHA-256, state, detail,
+  error code and timestamps; outgoing entries also store the local source path so **Retry** keeps
+  working. No file contents are stored. History from a previous session is re-validated on load
+  (field formats, terminal states, size limits, control characters rejected); peer-controlled
+  strings are rendered with `textContent` like all other peer data. **Clear** or deleting the file
+  removes it. It is local plaintext readable by the user's account and by OS backups, like the
+  rest of the config folder.
+- **Folder compression (0.2.0):** a dropped folder is read locally and written as a ZIP into a
+  private temp directory (`dragzone-zip-*`, mode 0600 files) before sending; the archive is removed
+  when the transfer ends. Directory symlinks and special files (sockets, devices, FIFOs) are
+  skipped to avoid loops and unexpected reads; at most 100,000 entries / 512 GiB are archived.
+  Nothing is extracted on the receiving side automatically — the receiver gets an ordinary,
+  opaque `<Folder>.zip`.
+
+### 3.8 Update mechanism (A2, A8, A9)
+
+- **Transport:** the update check and downloads go to GitHub over HTTPS (`api.github.com`,
+  `github.com`); URL schemes are restricted to `https` (an `http` exception exists only for the
+  explicit `DRAGZONE_UPDATE_API` QA override). The release page link is validated to be
+  `https://github.com/sonedxe/dragzone/...` before opening a browser.
+- **Integrity:** the updater fetches the release's `SHA256SUMS.txt` first and refuses to install
+  anything whose package is not listed; the downloaded zip's SHA-256 must match the manifest and,
+  when GitHub provides the asset `digest`, that digest too. Only after verification is the zip
+  extracted — with protection against path traversal, absolute paths, symlinks, excessive entry
+  counts and expanded-size bombs (≤ 8,000 entries, ≤ 900 MiB expanded, ≤ 400 MiB download).
+- **macOS authenticity:** the extracted new `DragZone.app` must pass
+  `codesign --verify --deep --strict` before the swap script is launched. The swap happens after
+  the running process exits, keeps a backup (`DragZone.app.updating-backup`) for rollback, and
+  reopens the old bundle if moving the new one fails. App Translocation and non-writable bundle
+  locations are detected and refuse automatic installation with an explanation.
+- **Windows:** the new `DragZone.exe` is written beside the current executable and swapped via
+  rename with rollback; `.new`/`.old` leftovers are cleaned at startup. The executable is not
+  Authenticode-signed, so on Windows the SHA-256 verification of the release asset is the
+  integrity control.
+- **Trust anchor and residual risk (A9):** an attacker who controls the GitHub repository/release
+  (or the account) can publish a new release together with matching checksums, and 0.2.x clients
+  would install it. This is inherent to self-updating software without an independent signing
+  key/notarized identity: SHA-256 verification protects against corrupted or tampered downloads
+  and feed-to-asset mismatches, and the macOS signature check ensures the bundle is internally
+  consistent/bundle-signed, but both are produced by the same release pipeline. Mitigations in
+  place: updates are opt-out (`check_for_updates`), require the user to open the dialog and press
+  **Update now** (no silent background installation — the check itself is automatic and silent),
+  the dialog shows the installed and target version and the release notes, and the link to notes
+  is validated. Recommended before enabling auto-install at scale: protect the GitHub account with
+  2FA, and in a future version sign releases with an offline key pinned in the app (or notarize
+  with an Apple Developer ID).
+- **Availability of install paths:** `InstallabilityCheck` runs before an update is offered as
+  one-click; otherwise the dialog offers only *Download* (release page). The app never elevates
+  privileges for updates.
+- **Data sent:** the check/download requests carry only standard HTTP headers (User-Agent
+  `DragZone-Updater`); no device ID, file names, telemetry or identifiers. Automatic checks can be
+  disabled; manual checks still work.
 
 ## 4. Platform and implementation caveats
 
@@ -161,6 +220,8 @@ include an “intruder cancels someone else's transfer” case that must be igno
   DragZone doesn't scan or open them. Trusted devices can auto-deliver files if the user enables
   auto-accept.
 - **Denial of service is bounded, not prevented** (see §3.5).
+- **Update feed compromise** is not preventable by the SHA-256 checks alone (§3.8); see the trust
+  anchor discussion there.
 - **Traffic analysis**: an observer on the same network sees that two devices communicate and
   how much data flows, even though contents are encrypted.
 
@@ -176,4 +237,13 @@ include an “intruder cancels someone else's transfer” case that must be igno
   file corruption after hashing is detected by the receiver; identity-mismatch test swaps a
   device behind a peer's address and confirms the impostor receives nothing; pairing tests cover
   single-side approval (no trust), decline, and code mismatch (no trust).
+- Updater tests (`internal/updater`): version comparison; asset selection incl. universal
+  preference and arch fallback; missing checksum manifest → not installable; tampered package,
+  unlisted asset, digest mismatch → refused with nothing left on disk; zip-slip, absolute-path,
+  symlink, oversized and over-count archives rejected; shell-quoting and helper-script syntax
+  checks; in-place installation refused when not running from an app bundle.
+- `scripts/e2e_update_macos.py`: full real self-update of the built app against a local
+  GitHub-shaped feed (SHA-256 verified, codesign verified, universal bundle swapped, relaunched
+  as new version). The Windows swap path is compiled and unit-covered for its shared parts but not
+  executed here (see testing.md, Not verified).
 - See [testing.md](testing.md) for commands and results.

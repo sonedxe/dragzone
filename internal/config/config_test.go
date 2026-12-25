@@ -184,3 +184,34 @@ func TestEnsureDownloadDir(t *testing.T) {
 		t.Fatalf("partial dir missing: %v", err)
 	}
 }
+
+func TestCheckForUpdatesSetting(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.Config().AutoCheckUpdates() {
+		t.Fatal("automatic update checks should default to on")
+	}
+	if _, err := st.Update(func(c *Config) error { c.CheckForUpdates = BoolPtr(false); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if st.Config().AutoCheckUpdates() {
+		t.Fatal("AutoCheckUpdates should be false after disabling")
+	}
+	st2, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st2.Config().AutoCheckUpdates() {
+		t.Fatal("disabled update check did not persist")
+	}
+	if _, err := st2.Update(func(c *Config) error { c.CheckForUpdates = BoolPtr(true); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	st3, _ := Load(dir)
+	if !st3.Config().AutoCheckUpdates() {
+		t.Fatal("re-enabled update check did not persist")
+	}
+}

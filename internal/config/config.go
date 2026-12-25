@@ -45,7 +45,19 @@ type Config struct {
 	Port              int    `json:"port"`
 	AutoAcceptTrusted bool   `json:"auto_accept_trusted"`
 	Appearance        string `json:"appearance"`
+	// CheckForUpdates controls the automatic update check at startup. Nil
+	// means "not configured yet" and behaves like true.
+	CheckForUpdates *bool `json:"check_for_updates,omitempty"`
 }
+
+// AutoCheckUpdates reports whether the app should check GitHub Releases for a
+// newer version at startup (default true).
+func (c Config) AutoCheckUpdates() bool {
+	return c.CheckForUpdates == nil || *c.CheckForUpdates
+}
+
+// BoolPtr returns a pointer to b (helper for optional boolean settings).
+func BoolPtr(b bool) *bool { return &b }
 
 // TrustedPeer is a device whose key was verified through pairing.
 type TrustedPeer struct {

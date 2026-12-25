@@ -2,7 +2,6 @@ package engine
 
 import (
 	"net"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -387,6 +386,17 @@ func TestSettingsUpdateRenameDownloadDirAndPersistence(t *testing.T) {
 	if err != nil || upd.Appearance != "system" {
 		t.Fatalf("appearance fallback: %+v %v", upd, err)
 	}
+	// Automatic update checks can be turned off and on again.
+	off, on := false, true
+	if upd, err = a.node.UpdateSettings(SettingsPatch{CheckForUpdates: &off}); err != nil || upd.AutoCheckUpdates() {
+		t.Fatalf("disable update checks: %+v %v", upd, err)
+	}
+	if got := mustLoadStore(t, a.cfgDir).Config().AutoCheckUpdates(); got {
+		t.Fatal("disabled update check not persisted")
+	}
+	if upd, err = a.node.UpdateSettings(SettingsPatch{CheckForUpdates: &on}); err != nil || !upd.AutoCheckUpdates() {
+		t.Fatalf("enable update checks: %+v %v", upd, err)
+	}
 
 	// Change Beta's download folder; a new incoming transfer must be saved there.
 	newDL := filepath.Join(t.TempDir(), "New Downloads", "DragZone")
@@ -525,14 +535,6 @@ func TestSendFilesValidation(t *testing.T) {
 	bID := b.node.ID().DeviceID
 	dir := t.TempDir()
 
-	// Directory.
-	sub := filepath.Join(dir, "folder")
-	if err := os.MkdirAll(sub, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.node.SendFiles(bID, []string{sub}); err == nil || !strings.Contains(err.Error(), "folders can't be sent") {
-		t.Fatalf("directory error = %v", err)
-	}
 	// Missing file.
 	if _, err := a.node.SendFiles(bID, []string{filepath.Join(dir, "missing.txt")}); err == nil || !strings.Contains(err.Error(), "no longer exists") {
 		t.Fatalf("missing error = %v", err)
