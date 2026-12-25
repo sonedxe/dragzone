@@ -1,0 +1,20 @@
+# Build outputs
+/build/bin/
+/dist/
+*.exe
+*.app/
+*.dmg
+*.zip
+!frontend/dist/
+
+# Go
+*.test
+*.out
+*.prof
+coverage.*
+
+# Local test state
+/.tmp/
+/tmp/
+*.log
+.DS_Store
